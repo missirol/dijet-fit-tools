@@ -7,12 +7,13 @@
 # Every part leaves a marker in OUTDIR/.run_case/ when it finishes; rerunning the same command
 # after an interruption (e.g. a time limit on background jobs) skips the finished parts, and the
 # bias test continues from its finished Combine jobs (bias_test.py --resume). The configuration
-# (inputs and the settings below) is saved in OUTDIR/case_config.txt; a rerun with a different
-# configuration in the same OUTDIR is refused (use another OUTDIR).
+# (code version, input files, the settings of run_all.sh and those below) is saved in
+# OUTDIR/case_config.txt; a rerun with a different configuration in the same OUTDIR, e.g. after a
+# code change, is refused (use another OUTDIR), so that old results are never reused silently.
 #
 # Settings (environment variables):
-#   run_all.sh settings, passed on unchanged: CATEGORIES, EXCLUDE, XMIN, XMAX, SCAN_MAX, LUMI,
-#     LIMIT_STEP, FORMATS (default here: png), REBIN_FACTORS, SCAN_MAX_UNBINNED
+#   run_all.sh settings, passed on unchanged: CATEGORIES, EXCLUDE, XMIN, XMAX, SCAN_MAX, SCAN_STEP,
+#     MIN_DISTANCE, LUMI, LIMIT_STEP, FORMATS (default here: png), REBIN_FACTORS, SCAN_MAX_UNBINNED
 #   BIAS               1 (default) to run the bias test, 0 to skip it
 #   BIAS_MASSES        signal masses                    (default: all signal masses of the case)
 #   BIAS_MU            injected signal strengths       (default: "1")
@@ -52,12 +53,24 @@ BIAS_JOBS="${BIAS_JOBS:-$(nproc 2>/dev/null || echo 1)}"
 BIAS_SEED="${BIAS_SEED:-2000}"
 
 mkdir -p "$OUTDIR/.run_case"
-# configuration of this case (BIAS_JOBS only sets the parallelism, it does not change results)
+# configuration of this case (BIAS_JOBS only sets the parallelism, it does not change results):
+# the code version (commit, plus a checksum of uncommitted changes), the input files (path, size,
+# modification time), the settings of run_all.sh (with its defaults) and of the bias test
+code_version() {
+  local rev
+  rev=$(git -C "$HERE" rev-parse HEAD 2>/dev/null) || { echo "unknown (not a git checkout)"; return; }
+  if git -C "$HERE" diff --quiet HEAD -- 2>/dev/null; then
+    echo "$rev"
+  else
+    echo "$rev + uncommitted changes $(git -C "$HERE" diff HEAD -- | sha1sum | cut -c1-12)"
+  fi
+}
 config() {
-  echo "inputs: ${INPUTS[*]}"
-  for v in CATEGORIES EXCLUDE XMIN XMAX SCAN_MAX LUMI LIMIT_STEP FORMATS REBIN_FACTORS \
-           SCAN_MAX_UNBINNED BIAS BIAS_MASSES BIAS_MU BIAS_NTOYS BIAS_GENERATE BIAS_TOYS_PER_JOB BIAS_SEED; do
-    if [ -n "${!v+set}" ]; then echo "$v=${!v}"; else echo "$v (run_all.sh default)"; fi
+  echo "code: $(code_version)"
+  for f in "${INPUTS[@]}"; do echo "input: $f $(stat -c '%s bytes, modified %Y' "$f")"; done
+  "$HERE/run_all.sh" --print-config
+  for v in BIAS BIAS_MASSES BIAS_MU BIAS_NTOYS BIAS_GENERATE BIAS_TOYS_PER_JOB BIAS_SEED; do
+    echo "$v=${!v}"
   done
 }
 if [ -f "$OUTDIR/case_config.txt" ]; then

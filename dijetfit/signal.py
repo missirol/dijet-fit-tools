@@ -213,7 +213,9 @@ def fit_signal(ROOT, hist, mass, tag, strategy=2, weights="sumw2"):
         chi2 = float(np.sum(((n[ok] - nu[ok]) / err[ok]) ** 2))
         chi2_kind = "Neyman (bin errors)"
     nfloat = res.floatParsFinal().getSize()
-    ndf = int(len(n) - nfloat)
+    # bins in the chi2: all of them for the Poisson statistics, those with an error for Neyman
+    nbins_chi2 = int(np.count_nonzero(ok)) if chi2_kind.startswith("Neyman") else len(n)
+    ndf = int(nbins_chi2 - nfloat)
     pvalue = float(ROOT.TMath.Prob(chi2, ndf)) if ndf > 0 else 0.0
 
     at_limit = []

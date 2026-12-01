@@ -68,7 +68,10 @@ def fit_category(ROOT, raw, cat, xmin, xmax, rebin, functions, sel):
     for f in functions:
         try:
             fits.append(B.fit_function(ROOT, f, h, cat))
-        except Exception as exc:  # e.g. a numerical failure of one function: that fit fails
+        except (ArithmeticError, ValueError, RuntimeError) as exc:
+            # a numerical failure of one function (e.g. no valid starting point, a singular
+            # matrix): that fit fails. Other exceptions (TypeError, KeyError, ...) are errors in
+            # the code and stop the run instead of silently removing a function.
             print(f"WARNING: {cat}: fit of {f} raised {type(exc).__name__}: {exc}", file=sys.stderr)
             fits.append(B.failed_fit(f, h.GetNbinsX(), exc))
     verdict, default = B.select_functions(fits, h.GetNbinsX(), **sel)

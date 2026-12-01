@@ -40,7 +40,9 @@ Otherwise the environment's Python can load the other ROOT's libraries or bindin
 ./run_all.sh DATA.root SIGNAL_M200_*.root SIGNAL_M300_*.root ...
 ```
 
-runs steps 1-7 below (outputs in `output/`, logs `output/<N>_<step>.log`). Each step is
+runs steps 1-7 below (outputs in `output/`, logs `output/<N>_<step>.log` with stdout and
+stderr; the settings are environment variables listed in the header of `run_all.sh`, and
+`./run_all.sh --print-config` prints them with their defaults). Each step is
 a separate script with `--help`; every step reads only the outputs of the previous ones, so
 any step can be re-run on its own. The bias test (step 8) is CPU-intensive and is run
 separately (see [Bias test](#bias-test-step-8)).
@@ -117,7 +119,9 @@ parameters; it is kept so that every family of this form starts at 3 parameters.
 starting values come from a search over the parameters that enter non-linearly (the others
 solved exactly at each point) followed by a full Poisson fit (`dijetfit/background.py`). A fit is
 acceptable if it has status 0, covariance quality 3, no parameter at a limit and goodness-of-fit
-p > 0.05 (`--pvalue-threshold`); only acceptable fits are used. A shape parameter that ends at
+p > 0.05 (`--pvalue-threshold`); only acceptable fits are used. A minimisation that has not
+converged (Minuit status ≠ 0) is repeated from where it stopped, up to 3 times (recorded as
+`retries`, one entry per minimisation). A shape parameter that ends at
 its limit has its range re-centred and is fitted again (up to 3 times) before it counts as at
 its limit; the yield may vary between 0.5 and 1.5 times the events in the fit range. In each family, a sequence of
 standard Fisher F-tests fixes the highest order: starting from the lowest acceptable order, the
@@ -222,6 +226,9 @@ python3 scripts/bias_test.py output/datacards/datacards.json -o output/bias \
   [--masses 200 300 400 500] [--mu 0 0.5 1 5] [--ntoys 300] [--pull-toys 25 --pull-mu 1]
 ```
 
+The defaults (μ = 1, 100 toys per point in jobs of 10 toys, seed 2000) are those of the short
+bias test run by `studies/run_case.sh`; the options above give a longer study.
+
 For every signal mass and injected signal strength μ (× σ = 1 nb), Combine generates binned toys
 from the combined workspace (background: the default function of every category, with the
 parameters of the fit to data; `--generate altK` uses the K-th alternates instead, `--generate family-NAME`
@@ -249,7 +256,10 @@ numbers of successful (`n_reported_ok`) and failed fits (`n_failed_fit`) are sto
 together with toys lost in Combine jobs that failed (`n_lost_in_failed_jobs`; the run continues
 and the failed jobs are listed in `failed_jobs`; a mass whose Asimov fit fails is left out and
 listed there too, and the other masses keep their seeds) and any other missing result
-(`n_failed_unexplained`, which should be 0). `bias_results.json` also stores, per toy, r and,
+(`n_failed_unexplained`, which should be 0). If a mass, a Combine job or all toys of a point are
+lost, the outputs are still written (`incomplete` in `bias_results.json`, a section of
+`bias_summary.md`) and the script exits with an error; `--resume` then repeats only the failed
+parts. An Asimov fit without a valid uncertainty on r (e.g. a failed error scan) counts as failed. `bias_results.json` also stores, per toy, r and,
 for the envelope fits, the selected function index of every category (`envelope_index`, in the
 order of `categories`).
 

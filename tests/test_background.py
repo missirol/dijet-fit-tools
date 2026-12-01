@@ -275,6 +275,42 @@ def test_selection_caps_alternates_and_handles_no_acceptable_fit():
     assert default is None and v["dijet3"].startswith("fail")
 
 
+class _Unconverged:
+    """A fit result that reports Minuit status 3 (EDM above the tolerance)."""
+    def __init__(self, r):
+        self._r = r
+
+    def status(self):
+        return 3
+
+    def __getattr__(self, name):
+        return getattr(self._r, name)
+
+
+def test_unconverged_fit_is_repeated(ROOT, fit_range, monkeypatch):
+    """A minimisation that ends with status != 0 is repeated (up to MAX_RETRIES times); the fit
+    counts if a repetition converges, and fails if none does."""
+    h = asimov(ROOT, fit_range, name="asimov_retry")
+    real, calls = ROOT.RooExtendPdf.fitTo, []
+
+    def first_fails(self, *args, **kw):
+        calls.append(1)
+        r = real(self, *args, **kw)
+        return _Unconverged(r) if len(calls) == 1 else r
+
+    monkeypatch.setattr(ROOT.RooExtendPdf, "fitTo", first_fails)
+    r = B.fit_function(ROOT, "dijet4", h, "t_retry1")
+    assert r["retries"] == [1] and r["status"] == 0 and B.fit_quality_ok(r)
+    assert r["n_attempts"] == 2
+
+    calls.clear()
+    monkeypatch.setattr(ROOT.RooExtendPdf, "fitTo",
+                        lambda self, *a, **kw: (calls.append(1), _Unconverged(real(self, *a, **kw)))[1])
+    r = B.fit_function(ROOT, "dijet4", h, "t_retry2")
+    assert r["retries"] == [B.MAX_RETRIES] and len(calls) == B.MAX_RETRIES + 1
+    assert r["status"] == 3 and not B.fit_quality_ok(r)
+
+
 def test_parameter_at_limit_is_reported_after_the_last_attempt(ROOT, fit_range, monkeypatch):
     """Regression test: a parameter that still ends at its limit after the last re-centring must
     be reported, and the fit must fail the quality requirement, even though Minuit reports a

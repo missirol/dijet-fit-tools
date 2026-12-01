@@ -40,7 +40,7 @@ def datacard_text(cat, ws_file, workspace="w", signal=SIGNAL_PROCESS, bkg=BKG_PR
         "kmax *  number of nuisance parameters",
         "-" * 40,
         f"shapes {signal:<{w}}  {cat}  {ws_file}  {workspace}:{signal}_{cat}",
-        f"shapes {bkg:<{w}}  {cat}  {ws_file}  {workspace}:bkg_{cat}",
+        f"shapes {bkg:<{w}}  {cat}  {ws_file}  {workspace}:{bkg}_{cat}",
         f"shapes {data:<{w}}  {cat}  {ws_file}  {workspace}:{data}_{cat}",
         "-" * 40,
         col("bin", cat),

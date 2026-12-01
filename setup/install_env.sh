@@ -28,7 +28,7 @@ fi
 "$REPO/bin/micromamba" create -y -p "$PREFIX" -c conda-forge \
   "root=6.36.14" "cms-combine=11.1.0" "python=3.12" numpy pytest
 DIJET_ENV="$PREFIX" "$REPO/setup/envrun.sh" python -c \
-  "import ROOT; print('ROOT', ROOT.gROOT.GetVersion()); print('Combine:', ROOT.gSystem.Load('libHiggsAnalysisCombinedLimit') >= 0)"
+  "import sys, ROOT; print('ROOT', ROOT.gROOT.GetVersion()); ok = ROOT.gSystem.Load('libHiggsAnalysisCombinedLimit') >= 0; print('Combine:', ok); sys.exit(0 if ok else 'ERROR: Combine cannot be loaded')"
 if [ "$PREFIX" = "$REPO/env" ]; then
   echo "Done. Use the environment with:  setup/shell.sh   (or: source setup/activate.sh)"
 else
