@@ -49,7 +49,7 @@ category, a RooWorkspace and Combine datacards, expected limits and bias tests.
 
 - Inputs: keep each set of uploaded files in its own directory outside the repository, renamed
   to their original names (without the prefix the upload adds; the signal file names contain
-  `_M<mass>_`, from which the mass is read). Do not write the input file names in the
+  `_M<mass>_` or `_M_<mass>_`, from which the mass is read). Do not write the input file names in the
   repository. Before running, list the histograms, check
   where the m_jj histograms start being filled (XMIN must not be below it) and whether the data
   are identical to an earlier set (then reuse its results instead of rerunning).

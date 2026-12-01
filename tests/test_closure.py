@@ -101,8 +101,8 @@ def test_background_closure(ROOT, run):
     """The fit of the generating function (dijet4) reproduces the true expected spectrum in the
     fit range within the statistical precision, in every category; and the selection never
     rejects it for its fit quality or goodness of fit. The RooMultiPdf follows the F-test
-    selection: a default (the family maximum with the largest p-value) and up to 4 alternates,
-    none above its family's F-test maximum.
+    selection: a default (the family maximum with the largest p-value) and up to 5 alternates,
+    one per other family first, none above its family's F-test maximum.
 
     Other functions are only required to describe the data, which is what the selection tests:
     a passing function may still differ from the truth by more than the statistics. That is the
@@ -125,14 +125,18 @@ def test_background_closure(ROOT, run):
         assert cb["passing"], cat
         gen = cb["fits"]["dijet4"]
         assert not gen["verdict"].startswith("fail"), (cat, gen["verdict"])
-        # RooMultiPdf: default + at most 4 alternates; default = the family maximum with the largest
-        # p-value; alternates ordered by p-value; nothing above a family's F-test maximum
-        assert 1 <= len(cb["passing"]) <= 5 and cb["default"] == cb["passing"][0]
+        # RooMultiPdf: default + at most 5 alternates; default = the family maximum with the largest
+        # p-value; then the other family maxima (every family represented), then the lower orders,
+        # each group ordered by p-value; nothing above a family's F-test maximum
+        assert 1 <= len(cb["passing"]) <= 6 and cb["default"] == cb["passing"][0]
         maxima = {cb["fits"][f]["ftest_max"] for f in cb["fits"]} - {None}
         assert cb["default"] in maxima
         assert cb["fits"][cb["default"]]["pvalue"] == max(cb["fits"][f]["pvalue"] for f in maxima)
-        alt_p = [cb["fits"][f]["pvalue"] for f in cb["passing"][1:]]
-        assert alt_p == sorted(alt_p, reverse=True)
+        n_top = len(maxima) - 1
+        assert set(cb["passing"][1:1 + n_top]) == maxima - {cb["default"]}
+        for group in (cb["passing"][1:1 + n_top], cb["passing"][1 + n_top:]):
+            alt_p = [cb["fits"][f]["pvalue"] for f in group]
+            assert alt_p == sorted(alt_p, reverse=True)
         for f in cb["passing"]:
             top = cb["fits"][f]["ftest_max"]
             assert cb["fits"][f]["npar"] <= cb["fits"][top]["npar"], (f, top)
@@ -439,8 +443,10 @@ def test_expected_limits(ROOT, run):
         ratio = lim["limits"][str(m)]["expected"]["0.5"] / (1.96 * hi)
         print(f"M{m}: median expected limit / (1.96 sigma_r) = {ratio:.3f} (r = {r:.3g}, sigma_r = {hi:.3g})")
         # the envelope may pick another function than the generating one on the Asimov data set,
-        # which shifts r by a fraction of sigma_r (0.11 sigma_r at 200 GeV with seed 12345)
-        assert abs(r) < 0.25 * hi and 0.85 < ratio < 1.2, (m, r, hi, ratio)
+        # which shifts r by a fraction of sigma_r (0.11 sigma_r at 200 GeV with seed 12345); the
+        # alternates also flatten the profiled likelihood towards large r, so the limit exceeds
+        # 1.96 sigma_r (ratio 1.16 at 200 GeV with a 5-function envelope, 1.22 with 6 functions)
+        assert abs(r) < 0.25 * hi and 0.85 < ratio < 1.3, (m, r, hi, ratio)
 
 
 def test_expected_limits_report_a_failed_mass(run, tmp_path, monkeypatch):

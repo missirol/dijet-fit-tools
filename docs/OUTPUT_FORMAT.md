@@ -68,9 +68,9 @@ Notes:
   covariance quality 3, no parameter at a limit (after up to 3 re-centrings of its range) and
   goodness-of-fit p-value > 0.05. In each
   family, standard Fisher F-tests (threshold 0.05), starting from the lowest acceptable order,
-  give the highest order. The default is the family maximum with the largest p-value; up to 4
-  alternates are the other acceptable functions of order at most their family's maximum,
-  ranked by p-value. `pdfindex_CAT` index 0 is the default, then the alternates in this order.
+  give the highest order. The default is the family maximum with the largest p-value; up to 5
+  alternates: first the highest orders of the other families (one per family), then the other
+  acceptable functions of order at most their family's maximum, each group ranked by p-value. `pdfindex_CAT` index 0 is the default, then the alternates in this order.
   With `fit_background.py --alternates family-max`, only the highest order of each family is
   used (at most one function per family); `background_fits.json` records the choice
   (`alternates`: `orders` or `family-max`).

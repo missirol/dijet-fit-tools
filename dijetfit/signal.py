@@ -13,6 +13,7 @@ ALL_PARAMS = CB_PARAMS + ["norm"]
 RANGES = dict(alpha=(0.1, 8.0), n=(0.5, 100.0))
 START = dict(alphaL=0.5, alphaR=2.0, n=10.0)  # starting values of the tail parameters
 N_CURVE = 600  # points of the drawn curve
+MAX_RETRIES = 2  # repetitions of a final minimisation that has not converged
 
 
 def start_values(hist):
@@ -120,16 +121,27 @@ def fit_signal(ROOT, hist, mass, tag, strategy=2, weights="sumw2"):
 
     texts = []  # RooFit/Minuit output of every stage (messages are counted over all of them)
 
+    retries = []  # per fit call: how often it was repeated
+
     def fit():
-        with capture_output() as log:
-            r = model.fitTo(data, ROOT.RooFit.Save(True), ROOT.RooFit.PrintLevel(-1),
-                            ROOT.RooFit.Strategy(strategy),
-                            ROOT.RooFit.SumW2Error(weights == "sumw2"),
-                            ROOT.RooFit.AsymptoticError(weights == "asymptotic"),
-                            ROOT.RooFit.Extended(True),
-                            ROOT.RooFit.IntegrateBins(BIN_INTEGRATION_PRECISION if integrate else -1))
-        texts.append(log["text"])
-        return r, log["text"]
+        """One minimisation; if it has not converged (Minuit status != 0, e.g. EDM just above the
+        tolerance) it is repeated from where it stopped, up to MAX_RETRIES times. The pass
+        criteria are unchanged: the final fit must end with status 0."""
+        text = ""
+        for k in range(MAX_RETRIES + 1):
+            with capture_output() as log:
+                r = model.fitTo(data, ROOT.RooFit.Save(True), ROOT.RooFit.PrintLevel(-1),
+                                ROOT.RooFit.Strategy(strategy),
+                                ROOT.RooFit.SumW2Error(weights == "sumw2"),
+                                ROOT.RooFit.AsymptoticError(weights == "asymptotic"),
+                                ROOT.RooFit.Extended(True),
+                                ROOT.RooFit.IntegrateBins(BIN_INTEGRATION_PRECISION if integrate else -1))
+            texts.append(log["text"])
+            text += log["text"]
+            if r.status() == 0:
+                break
+        retries.append(k)
+        return r, text
 
     # The parameters are released in stages, from the core to the tails:
     #   1: mean, sigma, norm   2: + alphaL, alphaR   3: + nL, nR
@@ -144,15 +156,15 @@ def fit_signal(ROOT, hist, mass, tag, strategy=2, weights="sumw2"):
     for t in tails:
         p[t].setConstant(True)
     res, text = fit()
-    stages.append(dict(stage=1, status=int(res.status()), counts=count_messages(text)))
+    stages.append(dict(stage=1, status=int(res.status()), counts=count_messages(text), retries=retries[-1]))
     for t in ("alphaL", "alphaR"):
         p[t].setConstant(False)
     res, text = fit()
-    stages.append(dict(stage=2, status=int(res.status()), counts=count_messages(text)))
+    stages.append(dict(stage=2, status=int(res.status()), counts=count_messages(text), retries=retries[-1]))
     for t in ("nL", "nR"):
         p[t].setConstant(False)
     res, text = fit()
-    stages.append(dict(stage=3, status=int(res.status()), counts=count_messages(text)))
+    stages.append(dict(stage=3, status=int(res.status()), counts=count_messages(text), retries=retries[-1]))
 
     fixed = {}
     for it in range(3):
@@ -183,7 +195,7 @@ def fit_signal(ROOT, hist, mass, tag, strategy=2, weights="sumw2"):
             fixed[t] = dict(value=v.getVal(), reason=why)
         res, text = fit()
         stages.append(dict(stage=4 + it, status=int(res.status()), counts=count_messages(text),
-                           fixed=sorted(new)))
+                           fixed=sorted(new), retries=retries[-1]))
     all_text = "\n".join(texts)
     nwarn, nerr = count_messages(all_text)
 

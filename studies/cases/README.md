@@ -9,7 +9,7 @@ one. The results of analysis cases are not kept in the repository.
 
 - One data file and at least two signal files (the signal model is interpolated between the
   mass points), all with the same m_jj histograms, 1 GeV wide. The signal mass is read from the
-  signal file name, which must contain `_M<mass>_`; each signal file has the histogram
+  signal file name, which must contain `_M<mass>_` or `_M_<mass>_`; each signal file has the histogram
   `eventsProcessed` used for the normalisation to σ = 1 nb.
 - ROOT files are never committed; keep them outside the repository.
 - Before running a case:

@@ -38,9 +38,10 @@ code, the tests and this file. How the workflow implements them is described in
 - Families: those of the analysis note's background table (dijet, moddijet, ua2, modexp,
   polypow, polyext), plus ua23 (not in the note).
 - Per family (its orders), standard F-tests (5%) from the lowest acceptable order give the
-  highest order. Default function = the family maximum with the largest p-value; up to 4
-  alternates = the other acceptable orders up to their family maximum, ranked by p-value
-  (RooMultiPdf: up to 5 functions).
+  highest order. Default function = the family maximum with the largest p-value. Up to 5
+  alternates (RooMultiPdf: up to 6 functions), so that every family with an acceptable function
+  is represented: first the highest orders of the other families, ranked by p-value, then the
+  other acceptable orders up to their family maximum, ranked by p-value.
 
 ## Signal model
 

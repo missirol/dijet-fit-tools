@@ -245,6 +245,25 @@ def test_selection_with_only_the_family_maxima():
     assert v["dijet4"].startswith("pass (alternate") and v["ua24"].startswith("pass (alternate")
 
 
+def test_selection_represents_every_family():
+    """Up to 6 functions (default + 5 alternates): the highest order of every family with an
+    acceptable function comes first, even when lower orders of another family have larger
+    p-values; the lower orders fill the remaining places by p-value."""
+    nb = 450
+    fits = [_fake("dijet4", 452, p=0.70), _fake("dijet5", 451.9, p=0.69),        # max dijet4
+            _fake("moddijet4", 452, p=0.65), _fake("moddijet5", 451.9, p=0.64),  # max moddijet4
+            _fake("ua24", 470, p=0.30), _fake("ua25", 440, p=0.60),              # max ua25
+            _fake("modexp5", 470, p=0.10), _fake("polypow5", 471, p=0.09),
+            _fake("polyext5", 472, p=0.08)]
+    v, default = B.select_functions(fits, nb)
+    assert default == "dijet4"
+    order = sorted((n for n in v if v[n].startswith("pass (alternate")),
+                   key=lambda n: int(v[n].split()[-1].rstrip(")")))
+    # the five other family maxima first (by p-value), although ua24 (0.30) beats three of them
+    assert order == ["moddijet4", "ua25", "modexp5", "polypow5", "polyext5"]
+    assert v["ua24"] == "not used: beyond the 5 alternates"
+
+
 def test_selection_caps_alternates_and_handles_no_acceptable_fit():
     nb = 450
     fits = [_fake(f"{fam}3", 450, p=p) for fam, p in (("dijet", 0.9), ("moddijet", 0.5), ("ua2", 0.4))]

@@ -14,7 +14,9 @@ dijetfit/background.py, select_functions):
     its fit is acceptable: this gives the family's highest order; the family contributes its
     acceptable orders up to that one;
   - default: among the highest orders of the families, the one with the largest p-value;
-  - alternates: the other contributed functions ranked by p-value, at most --max-alternates;
+  - alternates, at most --max-alternates (default 5): first the highest orders of the other
+    families ranked by p-value (one per family that has an acceptable function), then the other
+    contributed functions ranked by p-value;
     with --alternates family-max, only the highest order of each family is used (at most one
     function per family).
 RooFit/Minuit warnings and errors are counted and reported, but do not fail a fit.
@@ -111,8 +113,8 @@ def main():
     ap.add_argument("--ftest-threshold", type=float, default=0.05,
                     help="F-test p-value below which the next order is significantly better "
                          "(default: 0.05)")
-    ap.add_argument("--max-alternates", type=int, default=4,
-                    help="maximum number of alternate functions in the RooMultiPdf (default: 4)")
+    ap.add_argument("--max-alternates", type=int, default=5,
+                    help="maximum number of alternate functions in the RooMultiPdf (default: 5)")
     ap.add_argument("--alternates", choices=["orders", "family-max"], default="orders",
                     help="'orders' (default): every acceptable order up to the family maximum; "
                          "'family-max': only the highest order of each family")
@@ -238,7 +240,8 @@ def main():
           f"Acceptable fit: status 0, covQual 3, no parameter at limit, p > {pthr:g}. Per family, "
           f"F-tests (threshold {args.ftest_threshold:g}) from the lowest acceptable order give the "
           "highest order; default: the family maximum with the largest p-value; up to "
-          f"{args.max_alternates} alternates ranked by p-value"
+          f"{args.max_alternates} alternates (first one per other family, then the lower orders), "
+          "ranked by p-value"
           + (" (only the highest order of each family)" if args.alternates == "family-max" else "")
           + ".\n", "## Scan / configuration log\n",
           "```", *scan_log, "```\n"]

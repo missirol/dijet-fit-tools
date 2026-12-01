@@ -56,7 +56,7 @@ def category_labels(cats):
 
 
 def mass_from_filename(path):
-    m = re.search(r"_M(\d+)_", Path(path).name)
+    m = re.search(r"_M_?(\d+)_", Path(path).name)  # ..._M300_... or ..._M_300_...
     return int(m.group(1)) if m else None
 
 
