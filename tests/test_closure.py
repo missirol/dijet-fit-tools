@@ -710,6 +710,12 @@ def test_make_datacards_detects_a_shape_mismatch(ROOT, run):
     masses = summary["categories"][c]["signal"]["masses"]
     mh, mh_src = w.var(summary["mass_variable"]), src.var(summary["mass_variable"])
     assert MD.check_shapes(ROOT, w, src, summary, c, mh, mh_src, masses) == []
+    # signal: the source signal held at another mass (its MH is not the one set by the check)
+    frozen = ROOT.RooRealVar("mh_frozen", "", masses[0])
+    mh_src.setVal(0.5 * (masses[0] + masses[1]) + 1.0)
+    problems = MD.check_shapes(ROOT, w, src, summary, c, mh, frozen, masses)
+    assert problems and all("signal pdf at MH" in x for x in problems), problems
+    assert MD.check_shapes(ROOT, w, src, summary, c, mh, mh_src, masses) == []
     default = summary["categories"][c]["background"]["functions"][summary["categories"][c]["background"]["default"]]
     par = next(v for v in w.pdf(default).getVariables()
                if not v.isConstant() and "mjj" not in v.GetName() and v.GetName() != summary["mass_variable"])

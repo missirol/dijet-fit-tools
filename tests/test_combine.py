@@ -100,3 +100,22 @@ def test_expected_limits_mass_grid_and_completeness():
     assert not EL.is_complete(dict(good, **{"0.16": 1.2}))  # not ordered
     assert not EL.is_complete(dict(good, **{"0.025": 0.0}))  # not positive
 
+
+
+def test_bias_summary_by_hand():
+    """bias = (mean r - mu) / std(r) over the toys inside the r range (a fit at the boundary of
+    the range failed and is left out), with uncertainty 1/sqrt(N)."""
+    import math
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import bias_test as BT
+    s = BT.summarise([0.0, 1.0, 2.0, 5.0, 10.0, -10.0], mu=1.0, rrange=(-10.0, 10.0))
+    # toys used: 0, 1, 2, 5 -> mean 2, std sqrt(((-2)^2 + (-1)^2 + 0 + 3^2) / 3) = sqrt(14/3)
+    assert s["n"] == 4 and s["n_at_boundary"] == 2
+    assert s["mean"] == 2.0 and s["std"] == math.sqrt(14 / 3)
+    assert s["bias_over_sigma"] == (2.0 - 1.0) / math.sqrt(14 / 3)
+    assert s["bias_over_sigma_err"] == 0.5
+    assert s["median_bias_over_sigma"] == (1.5 - 1.0) / math.sqrt(14 / 3)
+    empty = BT.summarise([10.0], mu=1.0, rrange=(-10.0, 10.0))
+    assert empty["n"] == 0 and math.isnan(empty["bias_over_sigma"])

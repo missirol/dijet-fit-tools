@@ -33,8 +33,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dijetfit import signal as S  # noqa: E402
-from dijetfit.common import (SIGNAL_PROCESS, category_labels, read_json, setup_root,  # noqa: E402
-                             write_json)
+from dijetfit.common import (SIGNAL_PROCESS, category_labels, masses_inside, read_json,  # noqa: E402
+                             setup_root, write_json)
 from dijetfit.histtools import window_hist  # noqa: E402
 from dijetfit.plotting import fit_plot  # noqa: E402
 
@@ -92,7 +92,7 @@ def main():
             sys.exit(f"ERROR: no category {c} in {args.input}")
         rebin = bkg["categories"][c]["rebin"]
         masses = signal_masses(tdir)
-        used = [m for m in masses if xmin + args.min_distance <= m <= xmax - args.min_distance]
+        used = masses_inside(masses, xmin, xmax, args.min_distance)
         dropped = [m for m in masses if m not in used]
         if dropped:
             print(f"{c}: dropping masses {dropped} (outside [{xmin:g} + {args.min_distance:g}, "

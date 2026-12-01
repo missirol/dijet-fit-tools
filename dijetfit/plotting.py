@@ -2,6 +2,12 @@
 from array import array
 
 
+def pull_values(contents, errors, expected):
+    """Pulls (data - fit) / data error per bin; None for a bin without error (an empty bin of
+    Poisson data), which is drawn as 0 in the sub-pad."""
+    return [(n - e) / s if s > 0 else None for n, s, e in zip(contents, errors, expected)]
+
+
 def fit_plot(ROOT, path_stem, formats, hist, expected, curve, labels, logy=False,
              data_label="data", fit_label="fit", curve_color=None):
     """Draw `hist` (with its bin errors) and the fit.
@@ -33,10 +39,11 @@ def fit_plot(ROOT, path_stem, formats, hist, expected, curve, labels, logy=False
     pulls = ROOT.TH1D(hist.GetName() + "_pull", "", nb,
                       array("d", [hist.GetXaxis().GetBinLowEdge(i) for i in range(1, nb + 2)]))
     pulls.SetDirectory(0)
-    for i in range(1, nb + 1):
-        err = hist.GetBinError(i)
-        if err > 0:
-            pulls.SetBinContent(i, (hist.GetBinContent(i) - expected[i - 1]) / err)
+    values = pull_values([hist.GetBinContent(i) for i in range(1, nb + 1)],
+                         [hist.GetBinError(i) for i in range(1, nb + 1)], expected)
+    for i, v in enumerate(values, start=1):
+        if v is not None:
+            pulls.SetBinContent(i, v)
 
     c = ROOT.TCanvas("c_" + hist.GetName(), "", 800, 800)
     top = ROOT.TPad("top", "", 0, 0.3, 1, 1)

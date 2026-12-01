@@ -55,6 +55,12 @@ def category_labels(cats):
     return {c: c[cut:] or c for c in cats}
 
 
+def masses_inside(masses, xmin, xmax, min_distance):
+    """The signal masses kept for a fit range: at least min_distance inside both edges
+    (xmin + d <= M <= xmax - d), in their order."""
+    return [m for m in masses if xmin + min_distance <= m <= xmax - min_distance]
+
+
 def mass_from_filename(path):
     """The signal mass in the file name, written `_M<mass>_` or `_M_<mass>_`; None if there is no
     such part, or if there are several with different masses (ambiguous, e.g. `..._M2_..._M_300_...`)."""
