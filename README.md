@@ -49,7 +49,7 @@ separately (see [Bias test](#bias-test-step-8)).
 
 | step | script | does | main outputs |
 |---|---|---|---|
-| 1 | `scripts/prepare_inputs.py` | collects the m_jj histograms of the categories selected by regular expressions (`--categories`, `--exclude`; the category name is the first capture group); data unchanged, signal scaled to σ = 1 nb: × `--lumi` (nb⁻¹, default 680000) / integral of `eventsProcessed` | `inputs.root` with `CAT/data_obs`, `CAT/ZprimeQQ_<MASS>` |
+| 1 | `scripts/prepare_inputs.py` | collects the m_jj histograms of the categories selected by regular expressions (`--categories`, `--exclude`; the category name is the first capture group); data unchanged, signal scaled to σ = 1 nb: × `--lumi` (nb⁻¹, default 680000) / integral of `eventsProcessed`; `--signal-label` (`SIGNAL_LABEL` in `run_all.sh`) describes the signal in the plots (`ZprimeQQ` is only the internal process name) | `inputs.root` with `CAT/data_obs`, `CAT/ZprimeQQ_<MASS>`, TNamed `provenance` and `signal_label` |
 | 2 | `scripts/fit_background.py` | fits candidate background functions to `data_obs` per category; selects the passing ones; with `--scan`, chooses the common fit range (per-category rebinning only for studies, with `--rebin-factors`; `--rebin CAT=N` fixes it without a scan) | `background_fits.json`, `background_summary.md`, plots |
 | 3 | `scripts/fit_signal.py` | fits each signal template with a double-sided Crystal Ball, in the same range/binning | `signal_fits.json`, `signal_summary.md`, plots |
 | 4 | `scripts/parametrize_signal.py` | interpolates the signal parameters and yield in the mass (spline by default, `--default-model polN` / `--model PARAM=polN` for polynomials) | `signal_parametrisation.json`, plots |

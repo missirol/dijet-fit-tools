@@ -34,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dijetfit import signal as S  # noqa: E402
 from dijetfit.common import (SIGNAL_PROCESS, category_labels, masses_inside, read_json,  # noqa: E402
-                             setup_root, write_json)
+                             setup_root, signal_label, write_json)
 from dijetfit.histtools import window_hist  # noqa: E402
 from dijetfit.plotting import fit_plot  # noqa: E402
 
@@ -80,7 +80,9 @@ def main():
 
     outdir = Path(args.outdir)
     (outdir / "plots").mkdir(parents=True, exist_ok=True)
+    sig_label = signal_label(tfile)
     payload = dict(fit_range=[xmin, xmax], min_distance=args.min_distance, weights=args.weights,
+                   signal_label=sig_label,
                    categories={})
     md = ["# Signal fits (double-sided Crystal Ball)\n",
           f"Fit range [{xmin:g}, {xmax:g}] GeV; yields for sigma = 1 nb inside the fit range\n"]
@@ -116,7 +118,7 @@ def main():
                       f"RooFit warnings/errors: {fit['n_warnings']}/{fit['n_errors']}"]
             labels += [f"{k} = {P[k]['value']:.4g} #pm {P[k]['error']:.2g}" for k in S.ALL_PARAMS]
             fit_plot(ROOT, str(outdir / "plots" / f"sig_{c}_M{m}"), args.formats, h,
-                     fit["expected"], fit["curve"], labels, data_label=f"Z' M = {m} GeV (1 nb)",
+                     fit["expected"], fit["curve"], labels, data_label=f"{sig_label}, M = {m} GeV (#sigma = 1 nb)",
                      fit_label="Crystal Ball fit")
             payload["categories"][c]["fits"][str(m)] = {
                 k: v for k, v in fit.items() if not k.startswith("_") and k not in ("expected", "curve")}

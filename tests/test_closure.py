@@ -59,8 +59,12 @@ def expected_masses(fit_range, min_distance=10.0):
 # ---- step 1 -------------------------------------------------------------------------------------
 def test_inputs_categories_and_normalisation(ROOT, run):
     """Only the selected categories are written (inclusive excluded, unrelated histogram ignored),
-    the data are copied unchanged and the signal is scaled by lumi / N_processed."""
+    the data are copied unchanged and the signal is scaled by lumi / N_processed. The signal
+    description given to run_all.sh (SIGNAL_LABEL) is stored and used by the signal fits."""
+    from dijetfit.common import signal_label
     f = ROOT.TFile.Open(str(run["out"] / "inputs.root"))
+    assert signal_label(f) == syn.SIGNAL_LABEL
+    assert run["sig"]["signal_label"] == syn.SIGNAL_LABEL
     dirs = sorted(k.GetName() for k in f.GetListOfKeys() if k.GetClassName().startswith("TDirectory"))
     assert dirs == sorted(cat_name(c) for c in syn.CATEGORIES)
     scale = syn.LUMI / syn.N_GENERATED

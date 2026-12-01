@@ -13,7 +13,7 @@
 #
 # Settings (environment variables):
 #   run_all.sh settings, passed on unchanged: CATEGORIES, EXCLUDE, XMIN, XMAX, SCAN_MAX, SCAN_STEP,
-#     MIN_DISTANCE, LUMI, LIMIT_STEP, FORMATS (default here: png), REBIN_FACTORS, SCAN_MAX_UNBINNED
+#     MIN_DISTANCE, LUMI, SIGNAL_LABEL, LIMIT_STEP, FORMATS (default here: png), REBIN_FACTORS, SCAN_MAX_UNBINNED
 #   BIAS               1 (default) to run the bias test, 0 to skip it
 #   BIAS_MASSES        signal masses                    (default: all signal masses of the case)
 #   BIAS_MU            injected signal strengths       (default: "1")
