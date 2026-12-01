@@ -46,7 +46,7 @@ XMIN=170 XMAX=600 setup/envrun.sh studies/run_case.sh out/opt1 \
 runs the workflow (`run_all.sh`, steps 1–7 including the expected limits) and a short bias test
 (100 toys per mass at μ = 1, generated with the default function of every category, fitted with
 the envelope and with the generating function fixed). With about 10 categories this takes about
-an hour on 4 CPUs; toys from every alternate function (`BIAS_GENERATE="alt1 alt2 alt3 alt4"`)
+an hour on 4 CPUs; toys from every alternate function (`BIAS_GENERATE="alt1 alt2 alt3 alt4 alt5"`)
 or more toys multiply the time.
 
 The same command continues an interrupted run (finished parts are skipped, the bias test resumes

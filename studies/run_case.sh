@@ -18,7 +18,7 @@
 #   BIAS_MU            injected signal strengths       (default: "1")
 #   BIAS_NTOYS         toys per mass and signal strength (default: 100)
 #   BIAS_GENERATE      generating functions            (default: "default", the default function
-#                      of every category; "alt1 ... alt4" etc. multiply the run time)
+#                      of every category; "alt1 ... alt5" (every alternate) multiply the run time)
 #   BIAS_TOYS_PER_JOB  toys per Combine job             (default: 10; small jobs resume well)
 #   BIAS_JOBS          Combine jobs in parallel         (default: number of CPUs)
 #   BIAS_SEED          random seed                      (default: 2000)

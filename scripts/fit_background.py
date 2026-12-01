@@ -228,7 +228,9 @@ def main():
                    alternates=args.alternates,
                    selection="per family, F-tests from the lowest acceptable order give the highest "
                              "order; default: the family maximum with the largest p-value; "
-                             + ("alternates: the other acceptable orders up to the family maxima, by p-value"
+                             + (f"up to {args.max_alternates} alternates: first the highest orders of "
+                                "the other families, then the other acceptable orders up to the family "
+                                "maxima, each group by p-value"
                                 if args.alternates == "orders" else
                                 "alternates: the highest orders of the other families, by p-value"),
                    functions=args.functions,
