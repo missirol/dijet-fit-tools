@@ -71,3 +71,13 @@ def test_masses_inside_drop_both_edges():
     assert masses_inside(masses, 195, 600, 10) == [250, 300, 500, 590]
     assert masses_inside(masses, 150, 595, 10) == [200, 250, 300, 500]
     assert masses_inside(masses, 150, 600, 60) == [250, 300, 500]
+
+
+def test_signal_label_from_the_inputs_file(ROOT, tmp_path):
+    """The signal description stored by prepare_inputs.py; the default for files without it."""
+    from dijetfit.common import SIGNAL_LABEL, signal_label
+    f = ROOT.TFile.Open(str(tmp_path / "a.root"), "RECREATE")
+    assert signal_label(f) == SIGNAL_LABEL
+    ROOT.TNamed("signal_label", "RS graviton").Write()
+    assert signal_label(f) == "RS graviton"
+    f.Close()

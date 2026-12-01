@@ -1,5 +1,14 @@
 """Fit plot: histogram + fitted curve, with a pull sub-pad (data - fit) / data_error."""
+import re
 from array import array
+
+
+def legend_width(entries, text_size=0.035):
+    """Width (NDC) of a legend whose longest entry has these characters at this text size: about
+    half a text height per character (TLatex markup such as #sigma counts as one character), plus
+    the marker; at least the former fixed width (0.39), at most 0.70."""
+    n = max(len(re.sub(r"#[A-Za-z]+", "x", re.sub(r"[{}_^]", "", e))) for e in entries)
+    return min(0.70, max(0.39, 0.53 * text_size * n + 0.06))
 
 
 def pull_values(contents, errors, expected):
@@ -80,7 +89,7 @@ def fit_plot(ROOT, path_stem, formats, hist, expected, curve, labels, logy=False
     g.SetLineWidth(2)
     g.Draw("L same")
 
-    leg = ROOT.TLegend(0.55, 0.80, 0.94, 0.92)
+    leg = ROOT.TLegend(0.94 - legend_width([data_label, fit_label]), 0.80, 0.94, 0.92)
     leg.SetBorderSize(0)
     leg.SetFillStyle(0)
     leg.SetTextSize(0.035)

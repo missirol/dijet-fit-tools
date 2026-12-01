@@ -100,7 +100,7 @@ def summary_plot(ROOT, path_stem, masses, limits, formats, title):
     gmed = ROOT.TGraph(len(ok), x, med)
     gmed.SetLineStyle(2)
     gmed.SetLineWidth(2)
-    g95.SetTitle(f"{title};m_{{Z'}} [GeV];95% CL upper limit on r (#sigma = 1 nb)")
+    g95.SetTitle(f"{title};signal mass [GeV];95% CL upper limit on r (#sigma = 1 nb)")
     g95.SetMinimum(0.5 * min(q["0.025"]))
     g95.SetMaximum(2.0 * max(q["0.975"]))
     g95.Draw("A3")

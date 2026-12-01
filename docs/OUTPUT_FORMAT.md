@@ -20,6 +20,9 @@ parameter is shared between them, except the signal mass `MH`.
 
 ## Objects
 
+`ZprimeQQ` is the internal name of the signal process, whatever the signal model (e.g. an RS
+graviton); its description in the plots is `SIGNAL_LABEL` of `run_all.sh` (`prepare_inputs.py --signal-label`).
+
 | name | class | meaning |
 |---|---|---|
 | `MH` | `RooRealVar` (constant) | resonance mass hypothesis [GeV], range = mass points used (200–500); constant, so that it is a fixed hypothesis set by Combine's `-m` and not a fitted parameter |
@@ -27,7 +30,7 @@ parameter is shared between them, except the signal mass `MH`.
 | `data_obs_CAT` | `RooDataHist` | observed data in the fit range |
 | `ZprimeQQ_CAT` | `RooCrystalBall` | signal shape: double-sided Crystal Ball with common sigma |
 | `ZprimeQQ_CAT_mean`, `_sigma`, `_alphaL`, `_nL`, `_alphaR`, `_nR` | `RooFormulaVar(MH)` | signal shape parameters as functions of `MH` |
-| `ZprimeQQ_CAT_norm` | `RooFormulaVar(MH)` | expected signal yield **inside the fit range** for σ(pp→Z'→qq) = **1 nb** and the luminosity given to `prepare_inputs.py` (default 680000 nb⁻¹) |
+| `ZprimeQQ_CAT_norm` | `RooFormulaVar(MH)` | expected signal yield **inside the fit range** for a signal cross section of **1 nb** and the luminosity given to `prepare_inputs.py` (default 680000 nb⁻¹) |
 | `bkg_CAT` | `RooMultiPdf` (Combine) | background model: discrete choice among the accepted functions |
 | `pdfindex_CAT` | `RooCategory` | index of the background function used by `bkg_CAT`; default (index 0) = the F-test-selected family maximum with the largest goodness-of-fit p-value |
 | `<func>_c<i>_CAT` | `RooConstVar` | per-fit constants of the formula of background function `<func>` (decorrelation matrix, centres, reference mass; see below) |

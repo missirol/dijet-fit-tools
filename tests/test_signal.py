@@ -5,7 +5,7 @@ import pytest
 import synthetic as syn
 from conftest import make_th1
 from dijetfit import signal as S
-from dijetfit.plotting import fit_plot, pull_values
+from dijetfit.plotting import fit_plot, legend_width, pull_values
 
 TRUTH = dict(mean=300.0, sigma=25.0, alphaL=0.8, nL=5.0, alphaR=1.5, nR=4.0)  # mean: see truth_for
 WEIGHT = 0.01
@@ -231,6 +231,15 @@ def test_fit_ok_criteria():
 def test_pull_values():
     """Pull = (data - fit) / data error; a bin without error has no pull."""
     assert pull_values([10.0, 4.0, 0.0], [2.0, 2.0, 0.0], [8.0, 7.0, 0.5]) == [1.0, -1.5, None]
+
+
+def test_legend_width_follows_the_longest_entry():
+    """Short entries keep the former width; a long signal description gets a wider legend (it
+    was cut at the right edge of the plot), up to a maximum."""
+    assert legend_width(["data", "fit"]) == pytest.approx(0.39)
+    wide = legend_width(["RS graviton, M = 400 GeV (#sigma = 1 nb)", "Crystal Ball fit"])
+    assert 0.6 < wide <= 0.70
+    assert legend_width(["x" * 200]) == 0.70
 
 
 def test_fit_plot_writes_files(ROOT, tmp_path):

@@ -75,7 +75,7 @@ def param_plot(ROOT, path, formats, cat, label, name, masses, vals, errs, fixed,
     hi = max(max(v + e for v, e in zip(vals, errs)), max(ys))
     pad = 0.15 * (hi - lo) if hi > lo else 1.0
     frame = c.DrawFrame(min(masses) - 25, lo - pad, max(masses) + 25, hi + 2 * pad)
-    frame.GetXaxis().SetTitle("m_{Z'} [GeV]")
+    frame.GetXaxis().SetTitle("signal mass [GeV]")
     frame.GetYaxis().SetTitle(LABELS[name])
     frame.GetYaxis().SetTitleOffset(1.4)
     curve.SetLineColor(ROOT.kRed + 1)
@@ -111,7 +111,7 @@ def param_plot(ROOT, path, formats, cat, label, name, masses, vals, errs, fixed,
         pm = [m for m, e in zip(masses, errs) if e > 0]
         pv = [(v - interp.evaluate(model, m)) / e for m, v, e in zip(masses, vals, errs) if e > 0]
         fr = bot.DrawFrame(min(masses) - 25, -4.9, max(masses) + 25, 4.9)
-        fr.GetXaxis().SetTitle("m_{Z'} [GeV]")
+        fr.GetXaxis().SetTitle("signal mass [GeV]")
         fr.GetXaxis().SetTitleSize(0.12)
         fr.GetXaxis().SetLabelSize(0.10)
         fr.GetYaxis().SetTitle("#frac{value - fit}{#sigma}")
