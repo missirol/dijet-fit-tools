@@ -264,6 +264,108 @@ def test_selection_represents_every_family():
     assert v["ua24"] == "not used: beyond the 5 alternates"
 
 
+def test_default_is_a_family_maximum_even_if_a_lower_order_fits_better():
+    """The default is the family maximum with the largest p-value, not the best function overall:
+    dijet4 (p = 0.9) is below its family maximum dijet5 (significantly better, p = 0.3), and the
+    default is moddijet3 (0.5); dijet4 can only be a lower-order alternate."""
+    fits = [_fake("dijet4", 470, p=0.9), _fake("dijet5", 440, p=0.3), _fake("moddijet3", 452, p=0.5)]
+    v, default = B.select_functions(fits, 450)
+    assert default == "moddijet3"
+    assert v["dijet5"] == "pass (alternate 1)" and v["dijet4"] == "pass (alternate 2)"
+
+
+def test_lower_orders_follow_the_family_maxima_by_p_value():
+    """After the other family maxima, the lower orders are ranked by p-value."""
+    fits = [_fake("dijet3", 500, p=0.2), _fake("dijet4", 450, p=0.7),
+            _fake("moddijet3", 500, p=0.6), _fake("moddijet4", 450, p=0.3)]
+    v, default = B.select_functions(fits, 450)
+    assert default == "dijet4"
+    assert v["moddijet4"] == "pass (alternate 1)"
+    assert v["moddijet3"] == "pass (alternate 2)" and v["dijet3"] == "pass (alternate 3)"
+
+
+def test_goodness_of_fit_of_a_fluctuated_spectrum(ROOT, fit_range):
+    """chi2, ndf and p-value of a fit, recomputed independently: Baker-Cousins chi2 from the data
+    and the fitted expectation, ndf = bins - parameters (shape parameters and the yield), and the
+    chi2 survival function of ROOT::Math (not TMath::Prob)."""
+    h0 = asimov(ROOT, fit_range, name="asimov_gof")
+    n = np.random.default_rng(7).poisson([h0.GetBinContent(i) for i in range(1, h0.GetNbinsX() + 1)])
+    edges = [h0.GetXaxis().GetBinLowEdge(i) for i in range(1, h0.GetNbinsX() + 2)]
+    h = make_th1(ROOT, "toy_gof", edges, n.astype(float))
+    r = B.fit_function(ROOT, "dijet4", h, "t_gof")
+    assert r["status"] == 0
+    nu = np.array(r["expected"])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        chi2 = 2 * np.sum(nu - n + np.where(n > 0, n * np.log(n / nu), 0.0))
+    assert r["ndf"] == len(n) - 4  # dijet4: 3 shape parameters + the yield
+    assert r["chi2"] == pytest.approx(chi2, rel=1e-9)
+    assert r["pvalue"] == pytest.approx(ROOT.Math.chisquared_cdf_c(chi2, r["ndf"]), rel=1e-6)
+    assert 0.001 < r["pvalue"] < 0.999  # a fluctuated spectrum, not an Asimov one
+
+
+# The published forms (README table, the analysis note), written independently of the package:
+# log-linear families as their basis functions of m, the others as ln f(x; p1, ...), x = m/sqrt(s).
+def _published_basis(name, m):
+    fam, n = B.parse_function(name)
+    x = m / syn.SQRTS
+    if fam == "dijet":
+        return [np.log(1 - x)] + [np.log(x) ** k for k in range(1, n - 1)]
+    if fam == "moddijet":
+        return [np.log(1 - x ** (1 / 3))] + [np.log(x) ** k for k in range(1, n - 1)]
+    if fam == "ua2":
+        return [np.log(x)] + [x ** k for k in range(1, n - 1)]
+    raise ValueError(name)
+
+
+PUBLISHED_LOG_F = {
+    "modexp3": lambda x, p: p[0] * x ** p[1],
+    "modexp4": lambda x, p: p[0] * x ** p[1] + p[0] * (1 - x) ** p[2],
+    "modexp5": lambda x, p: p[0] * x ** p[1] + p[2] * (1 - x) ** p[3],
+    "polypow3": lambda x, p: -p[1] * np.log(1 + p[0] * x),
+    "polypow4": lambda x, p: -p[2] * np.log(1 + p[0] * x + p[1] * x ** 2),
+    "polypow5": lambda x, p: -p[3] * np.log(1 + p[0] * x + p[1] * x ** 2 + p[2] * x ** 3),
+    "polyext5": lambda x, p: (p[0] * np.log(1 - x) + np.log(1 + p[3] * x)
+                              - (p[1] + p[2] * np.log(x)) * np.log(x)),
+    "polyext6": lambda x, p: (p[0] * np.log(1 - x) + np.log(1 + p[3] * x + p[4] * x ** 2)
+                              - (p[1] + p[2] * np.log(x)) * np.log(x)),
+}
+
+
+def _residual(target, columns):
+    """Relative residual of the least-squares fit of target by a constant and the columns."""
+    A = np.column_stack([np.ones_like(target)] + columns)
+    scale = np.abs(A).max(axis=0)
+    coef, *_ = np.linalg.lstsq(A / scale, target, rcond=None)
+    return np.max(np.abs(A / scale @ coef - target)) / np.max(np.abs(target))
+
+
+@pytest.mark.parametrize("name", B.function_names(["dijet", "moddijet", "ua2"]))
+def test_loglinear_terms_span_the_published_form(fit_range, name):
+    """ln f of a log-linear function is a combination of its terms (ln(1-x), ln(m/M0)^k,
+    (m/M0 - 1)^k): the terms must span exactly the functions of the published form."""
+    m = np.linspace(*fit_range, 400)
+    T = B.term_defs(B.reference_mass(*fit_range))
+    code = [T[t][0](m) for t in B.terms_of(name)]
+    pub = _published_basis(name, m)
+    assert len(code) == len(pub) == B.parse_function(name)[1] - 1
+    for col in pub:
+        assert _residual(col, code) < 1e-8, name
+    for col in code:
+        assert _residual(col, pub) < 1e-8, name
+
+
+@pytest.mark.parametrize("name", sorted(PUBLISHED_LOG_F))
+def test_nonlinear_functions_match_the_published_form(fit_range, name):
+    x = np.linspace(*fit_range, 200) / syn.SQRTS
+    n = B.parse_function(name)[1]
+    rng = np.random.default_rng(3)
+    for _ in range(5):
+        p = rng.uniform(0.3, 3.0, n - 1)
+        ref = PUBLISHED_LOG_F[name](x, p)
+        assert np.all(np.isfinite(ref))
+        assert B.nonlinear_log_f(name, x, p) == pytest.approx(ref, rel=1e-12, abs=1e-12)
+
+
 def test_selection_caps_alternates_and_handles_no_acceptable_fit():
     nb = 450
     fits = [_fake(f"{fam}3", 450, p=p) for fam, p in (("dijet", 0.9), ("moddijet", 0.5), ("ua2", 0.4))]

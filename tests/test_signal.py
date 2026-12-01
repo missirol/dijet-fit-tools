@@ -5,7 +5,7 @@ import pytest
 import synthetic as syn
 from conftest import make_th1
 from dijetfit import signal as S
-from dijetfit.plotting import fit_plot
+from dijetfit.plotting import fit_plot, pull_values
 
 TRUTH = dict(mean=300.0, sigma=25.0, alphaL=0.8, nL=5.0, alphaR=1.5, nR=4.0)  # mean: see truth_for
 WEIGHT = 0.01
@@ -169,6 +169,68 @@ def test_undetermined_tail_is_fixed(ROOT, fit_range):
     assert r["status"] == 0 and r["cov_qual"] == 3
     assert {"alphaR", "nR"} <= set(r["fixed"])
     assert r["fixed"]["alphaR"]["reason"] == "tail outside the fit range"
+    # deliberately fixed tail parameters do not count as "at a limit": the fit passes
+    assert not set(r["fixed"]) & set(r["params_at_limit"]) and S.fit_ok(r)
+
+
+def test_left_tail_outside_the_range_is_fixed(ROOT, fit_range):
+    """The same for a left tail starting below the lower edge of the fit range."""
+    edges = fit_edges(fit_range)
+    # peak 40 GeV above the lower edge; left tail onset at mean - 3 sigma = lower edge - 35 GeV
+    truth = dict(TRUTH, mean=fit_range[0] + 40.0, alphaL=3.0)
+    c = 0.5 * (edges[:-1] + edges[1:])
+    counts = 1e5 * syn.crystal_ball(c, **truth) / syn.crystal_ball(c, **truth).sum()
+    h = make_th1(ROOT, "ltail", edges, counts)
+    r = S.fit_signal(ROOT, h, truth["mean"], "t_ltail")
+    assert r["status"] == 0 and r["cov_qual"] == 3
+    assert {"alphaL", "nL"} <= set(r["fixed"])
+    assert r["fixed"]["alphaL"]["reason"] == "tail outside the fit range"
+    assert not set(r["fixed"]) & set(r["params_at_limit"]) and S.fit_ok(r)
+
+
+def test_tail_running_to_its_limit_is_fixed_there(ROOT, fit_range, monkeypatch):
+    """A Gaussian right side (no power-law tail inside the range) with a narrowed alpha range
+    (0.1-3; the Gaussian side wants alphaR ~ 5): alphaR runs to the upper limit of its range and
+    is fixed there; the fit passes."""
+    monkeypatch.setitem(S.RANGES, "alpha", (0.1, 3.0))
+    edges = fit_edges(fit_range)
+    width = (fit_range[1] - fit_range[0]) / 20  # the onset at alpha_max * sigma stays inside
+    truth = dict(TRUTH, mean=0.5 * (fit_range[0] + fit_range[1]), sigma=width, alphaR=50.0)
+    c = 0.5 * (edges[:-1] + edges[1:])
+    counts = 1e5 * syn.crystal_ball(c, **truth) / syn.crystal_ball(c, **truth).sum()
+    h = make_th1(ROOT, "gtail", edges, counts)
+    r = S.fit_signal(ROOT, h, truth["mean"], "t_gtail")
+    assert r["fixed"]["alphaR"]["reason"] == "at upper limit"
+    assert r["fixed"]["alphaR"]["value"] == pytest.approx(S.RANGES["alpha"][1])
+    assert not set(r["fixed"]) & set(r["params_at_limit"]) and S.fit_ok(r)
+
+
+def test_core_parameter_at_its_limit_fails_the_fit(ROOT, fit_range, monkeypatch):
+    """A floating parameter that ends at its limit fails the fit even with status 0 and
+    covQual 3: a width estimate 4 times too small puts the true sigma above the sigma range."""
+    h = asimov_template(ROOT, fit_range, "asimov_siglim")
+    m = truth_for(fit_range)["mean"]
+    orig = S.start_values
+    monkeypatch.setattr(S, "start_values", lambda hist: (orig(hist)[0], orig(hist)[1] / 4))
+    r = S.fit_signal(ROOT, h, m, "t_siglim")
+    assert "sigma" in r["params_at_limit"]
+    assert not S.fit_ok(r)
+
+
+def test_fit_ok_criteria():
+    """The pass criteria of a signal fit: status 0, covariance quality 3, no floating parameter at
+    a limit; each one alone fails the fit."""
+    good = dict(status=0, cov_qual=3, params_at_limit=[])
+    assert S.fit_ok(good)
+    assert not S.fit_ok(dict(good, status=3))
+    assert not S.fit_ok(dict(good, status=-1))
+    assert not S.fit_ok(dict(good, cov_qual=2))
+    assert not S.fit_ok(dict(good, params_at_limit=["sigma"]))
+
+
+def test_pull_values():
+    """Pull = (data - fit) / data error; a bin without error has no pull."""
+    assert pull_values([10.0, 4.0, 0.0], [2.0, 2.0, 0.0], [8.0, 7.0, 0.5]) == [1.0, -1.5, None]
 
 
 def test_fit_plot_writes_files(ROOT, tmp_path):

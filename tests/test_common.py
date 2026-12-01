@@ -1,7 +1,8 @@
 """Unit tests for dijetfit.common: category selection, labels, file-name parsing, message counting."""
 import pytest
 
-from dijetfit.common import category_labels, count_messages, mass_from_filename, select_categories
+from dijetfit.common import (category_labels, count_messages, mass_from_filename, masses_inside,
+                             select_categories)
 
 NAMES = ["Jet_dY0p0to0p5_mass", "Jet_dY0p5to1p0_mass", "Jet_dY0p0to1p0_mass", "Jet_dY0p0to0p5_pt",
          "eventsProcessed"]
@@ -59,3 +60,14 @@ def test_count_messages():
         "plain line with errors and warnings in lower case",
     ])
     assert count_messages(text) == (2, 2)
+
+
+def test_masses_inside_drop_both_edges():
+    """Signal masses at least min_distance inside both edges are kept (the 200 GeV point is
+    dropped when the lower edge goes above 190 GeV)."""
+    masses = [200, 250, 300, 500, 590]
+    assert masses_inside(masses, 150, 600, 10) == [200, 250, 300, 500, 590]
+    assert masses_inside(masses, 190, 600, 10) == [200, 250, 300, 500, 590]  # 200 = 190 + 10: kept
+    assert masses_inside(masses, 195, 600, 10) == [250, 300, 500, 590]
+    assert masses_inside(masses, 150, 595, 10) == [200, 250, 300, 500]
+    assert masses_inside(masses, 150, 600, 60) == [250, 300, 500]
