@@ -65,7 +65,8 @@ Notes:
   formula. The parameters of the published form are in `background_fits.json`
   (`params_original`).
 * **Background functions in `bkg_CAT`** (at most 6): a fit is acceptable if it has status 0,
-  covariance quality 3, no parameter at a limit (after up to 3 re-centrings of its range) and
+  covariance quality 3 (a minimisation with status ≠ 0 is repeated up to 3 times), no parameter
+  at a limit (after up to 3 re-centrings of its range) and
   goodness-of-fit p-value > 0.05. In each
   family, standard Fisher F-tests (threshold 0.05), starting from the lowest acceptable order,
   give the highest order. The default is the family maximum with the largest p-value; up to 5

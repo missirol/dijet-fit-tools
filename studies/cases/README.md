@@ -29,6 +29,8 @@ The settings are the environment variables of `run_all.sh` (see its header):
 | `EXCLUDE` | regular expressions of histograms to leave out | the inclusive \|Δy\| slice |
 | `XMIN`, `XMAX` | fit range [GeV]; the lower edge is raised in 5 GeV steps if needed | 150, 600 |
 | `SCAN_MAX` | highest lower edge allowed [GeV] | 200 |
+| `SCAN_STEP` | step of the scan of the lower edge [GeV] | 5 |
+| `MIN_DISTANCE` | signal masses closer than this to an edge of the fit range are dropped [GeV] | 10 |
 | `LUMI` | integrated luminosity [nb⁻¹] | 680000 |
 | `LIMIT_STEP` | spacing of the mass grid of the expected limits [GeV] | 25 |
 
@@ -50,8 +52,11 @@ an hour on 4 CPUs; toys from every alternate function (`BIAS_GENERATE="alt1 alt2
 or more toys multiply the time.
 
 The same command continues an interrupted run (finished parts are skipped, the bias test resumes
-from its finished Combine jobs). The configuration is saved in `OUTDIR/case_config.txt`; a rerun
-with other settings needs another output directory.
+from its finished Combine jobs). The configuration (code version, input files, all settings) is
+saved in `OUTDIR/case_config.txt`; a rerun with another configuration, also after a change of the
+code or of an input file, is refused and needs another output directory. A bias test that lost a
+mass point or Combine jobs stops with an error (see `bias/bias_summary.md`); rerunning the same
+command repeats only the failed parts.
 
 ## What to look at
 

@@ -34,7 +34,8 @@ code, the tests and this file. How the workflow implements them is described in
 ## Background model
 
 - A background fit is acceptable only with p > 5%, fit status 0, covariance quality 3 and no
-  parameter at a limit. RooFit warnings do not by themselves fail a fit; there is no cut on pulls.
+  parameter at a limit. A minimisation that ends with status ≠ 0 is repeated from where it
+  stopped, up to 3 times; the last repetition counts. RooFit warnings do not by themselves fail a fit; there is no cut on pulls.
 - Families: those of the analysis note's background table (dijet, moddijet, ua2, modexp,
   polypow, polyext). ua23 (not in the note) is the lowest order of the ua2 family, i.e. part of
   its F-test sequence (orders 3–6), not a family of its own.
@@ -50,7 +51,8 @@ code, the tests and this file. How the workflow implements them is described in
   (`--weights counts`) stays available as an option.
 - A signal fit fails if status ≠ 0, covariance quality ≠ 3, or a floating parameter ends at its
   limit (tail parameters that the procedure deliberately fixes at a limit do not count). Signal
-  p-values are a quality figure, not a cut.
+  p-values are a quality figure, not a cut. A minimisation that ends with status ≠ 0 is repeated
+  from where it stopped, up to 2 times; the last repetition counts.
 - Signal parameters vs mass: splines by default, polynomials via the command line. Each parameter
   is interpolated only through the mass points where it was floating in the fit (with fewer than
   two such points: through all points), and held constant beyond the outermost points used.

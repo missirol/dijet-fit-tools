@@ -44,6 +44,7 @@ BIN_INTEGRATION_ABOVE = 1.0 + 1e-6  # GeV: bins wider than this are integrated o
 BIN_INTEGRATION_PRECISION = 1e-10
 QRANGE = 50.0  # half-range of the decorrelated parameters (their errors are ~1)
 MAX_RECENTRE = 3  # re-centring attempts for a parameter that ends at its limit
+MAX_RETRIES = 3  # repetitions of a minimisation that ends with status != 0
 NORM_RANGE = (0.5, 1.5)  # allowed range of the yield, in units of the events in the fit range
 
 _X = f"(@0/{SQRTS!r})"
@@ -674,22 +675,32 @@ def fit_function(ROOT, name, hist, tag, strategy=1):
     opts = [ROOT.RooFit.Save(True), ROOT.RooFit.PrintLevel(-1), ROOT.RooFit.Strategy(strategy),
             ROOT.RooFit.Offset(True), ROOT.RooFit.Extended(True),
             ROOT.RooFit.IntegrateBins(BIN_INTEGRATION_PRECISION if integrate else -1)]
-    # A shape parameter that ends at its limit: re-centre its range and fit again (at most
-    # MAX_RECENTRE times). The at-limit check below is made on the result of the last fit, so a
-    # parameter that still ends at a limit after the last attempt is reported as such.
+    # A minimisation that ends with status != 0 is repeated from where it stopped, at most
+    # MAX_RETRIES times (the status of the last repetition counts). A shape parameter that ends at
+    # its limit: re-centre its range and fit again (at most MAX_RECENTRE times). The at-limit
+    # check below is made on the result of the last fit, so a parameter that still ends at a
+    # limit after the last attempt is reported as such.
     texts = []  # RooFit/Minuit output of every attempt (messages are counted over all of them)
-    with capture_output() as log:
-        res = model.fitTo(data, *opts)
-    texts.append(log["text"])
+    retries = []  # repetitions of each minimisation (initial fit, then each re-centring)
+
+    def minimise():
+        for k in range(MAX_RETRIES + 1):
+            with capture_output() as log:
+                r = model.fitTo(data, *opts)
+            texts.append(log["text"])
+            if r.status() == 0:
+                break
+        retries.append(k)
+        return r
+
+    res = minimise()
     for _ in range(MAX_RECENTRE):
         hit = [p for p in params if at_limit_of(p)]
         if not hit:
             break
         for p in hit:
             p.setRange(p.getVal() - QRANGE, p.getVal() + QRANGE)
-        with capture_output() as log:
-            res = model.fitTo(data, *opts)
-        texts.append(log["text"])
+        res = minimise()
     all_text = "\n".join(texts)
     nwarn, nerr = count_messages(all_text)
 
@@ -714,6 +725,7 @@ def fit_function(ROOT, name, hist, tag, strategy=1):
         status=int(res.status()), cov_qual=int(res.covQual()), edm=float(res.edm()),
         min_nll=float(res.minNll()), chi2=chi2, ndf=int(ndf), pvalue=float(pvalue),
         n_warnings=nwarn, n_errors=nerr, messages=message_summary(all_text), n_attempts=len(texts),
+        retries=retries,
         params_at_limit=at_limit,
         params={f"p{k}": dict(value=p.getVal(), error=p.getError(), min=p.getMin(),
                               max=p.getMax()) for k, p in enumerate(params, start=1)},
@@ -733,7 +745,8 @@ def failed_fit(name, nbins, exc):
     return dict(name=name, family=fam, npar=npar, status=-1, cov_qual=-1, edm=float("nan"),
                 min_nll=float("nan"), chi2=float("inf"), ndf=int(nbins - npar), pvalue=0.0,
                 n_warnings=0, n_errors=1, messages=[f"{type(exc).__name__}: {exc}"],
-                params_at_limit=[], params={}, norm=dict(value=float("nan"), error=float("nan")),
+                retries=[], params_at_limit=[], params={},
+                norm=dict(value=float("nan"), error=float("nan")),
                 expected=[], curve=([], []), bin_integration=False, formula=None, constants=None,
                 basis=None,
                 params_original={}, exception=f"{type(exc).__name__}: {exc}")

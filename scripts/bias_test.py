@@ -170,6 +170,9 @@ class Runner:
         if not m:
             raise RuntimeError(f"no Asimov fit result in {log}")
         r, lo, hi = map(float, m[-1])
+        if not all(math.isfinite(v) for v in (r, lo, hi)) or lo <= 0 or hi <= 0:
+            # a failed error scan (e.g. -0/+0) would collapse the r range of every toy fit
+            raise RuntimeError(f"Asimov fit without a valid uncertainty on r (r = {r}, -{lo}/+{hi}) in {log}")
         res = dict(r=r, err_lo=lo, err_hi=hi, sigma=0.5 * (lo + hi))
         self._finish(d, settings, res)
         return res
@@ -367,10 +370,11 @@ def main():
     ap.add_argument("-o", "--outdir", default="output/bias")
     ap.add_argument("--masses", nargs="+", type=int,
                     help="signal masses (default: the signal mass points of the workspace)")
-    ap.add_argument("--mu", nargs="+", type=float, default=[0.0, 0.5, 1.0, 5.0],
-                    help="injected signal strengths (x sigma = 1 nb; default: 0 0.5 1 5)")
-    ap.add_argument("--ntoys", type=int, default=300, help="toys per point (default: 300)")
-    ap.add_argument("--toys-per-job", type=int, default=25)
+    # defaults: the short bias test of studies/run_case.sh
+    ap.add_argument("--mu", nargs="+", type=float, default=[1.0],
+                    help="injected signal strengths (x sigma = 1 nb; default: 1)")
+    ap.add_argument("--ntoys", type=int, default=100, help="toys per point (default: 100)")
+    ap.add_argument("--toys-per-job", type=int, default=10, help="toys per Combine job (default: 10)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
                     help="Combine processes in parallel (default: number of CPUs)")
     ap.add_argument("--generate", nargs="+", default=["default"],
@@ -384,7 +388,7 @@ def main():
                     help="toys per point also fitted with uncertainties (--robustFit; slow)")
     ap.add_argument("--pull-mu", nargs="*", type=float,
                     help="signal strengths for which the pulls are computed (default: all)")
-    ap.add_argument("--seed", type=int, default=1000)
+    ap.add_argument("--seed", type=int, default=2000, help="random seed of the first job (default: 2000)")
     ap.add_argument("--bias-threshold", type=float, default=BIAS_THRESHOLD,
                     help="|bias| (in units of sigma) above which a point is reported with a warning "
                          f"and highlighted; not a failure (default: {BIAS_THRESHOLD})")
@@ -506,7 +510,7 @@ def main():
     if toy_jobs:
         md += ["", f"**{len(toy_jobs)} Combine job(s) failed** (their toys count as failed; "
                "details in bias_results.json, `failed_jobs`)."]
-    above = []
+    above, incomplete = [], []
     for gen in args.generate:
         gidx = gen_indices(meta, gen)
         pts = {}
@@ -566,6 +570,8 @@ def main():
                           f"{s['bias_over_sigma']:+.3f}, above the threshold {BIAS_THRESHOLD}", flush=True)
                     above.append(dict(generate=gen, mass=m, mu=mu, fit=mode,
                                         bias_over_sigma=s["bias_over_sigma"]))
+                if s["n"] == 0 or not np.isfinite(s["bias_over_sigma"]):
+                    incomplete.append(f"{gen} M{m} mu {mu:g} {mode}: no bias ({s['n']} usable toys)")
                 point["summary"][mode] = s
                 tag = f"{gen}_{mode}_M{m}_mu{fmt_mu(mu)}"
                 gauss_plot(ROOT, outdir / "plots" / f"rfit_{tag}",
@@ -610,6 +616,12 @@ def main():
         summary_plot(ROOT, outdir / "plots" / f"bias_summary_{gen}", pts, masses, args.mu,
                      args.fits, args.formats)
     payload["points_above_threshold"] = above
+    incomplete[:0] = ([f"M{m}: Asimov fit failed, mass left out" for m in lost_masses]
+                      + ([f"{len(toy_jobs)} Combine job(s) failed"] if toy_jobs else []))
+    payload["incomplete"] = incomplete
+    if incomplete:
+        md += ["", "## Incomplete bias test\n", "Rerun with `--resume` to repeat only the failed parts.\n"]
+        md += [f"- {x}" for x in incomplete]
     md += ["", f"## Points with |bias| > {BIAS_THRESHOLD} sigma (warnings)\n"]
     if above:
         md += ["| generator | M | mu | fit | bias / sigma |", "|---|---|---|---|---|"]
@@ -621,6 +633,8 @@ def main():
     (outdir / "bias_summary.md").write_text("\n".join(md) + "\n")
     print("\n".join(md))
     print(f"\nWritten {outdir / 'bias_results.json'}, {outdir / 'bias_summary.md'}")
+    if incomplete:
+        sys.exit(f"ERROR: the bias test is incomplete ({'; '.join(incomplete)}); rerun with --resume")
 
 
 if __name__ == "__main__":

@@ -13,6 +13,9 @@
 #   XMAX      upper edge of the fit range [GeV]        (default: 600)
 #   SCAN_MAX  largest lower edge allowed [GeV]         (default: 200; if a category still has no
 #             passing background function there, the analysis case fails)
+#   SCAN_STEP step of the scan of the lower edge [GeV] (default: 5)
+#   MIN_DISTANCE  signal masses closer than this to an edge of the fit range are dropped [GeV]
+#             (default: 10)
 #   REBIN_FACTORS  space-separated rebin factors for the scan (default: none = no rebinning;
 #             build_workspace.py refuses rebinned categories, so this is only for studies)
 #   SCAN_MAX_UNBINNED  with REBIN_FACTORS: largest lower edge tried before rebinning [GeV]
@@ -25,24 +28,36 @@
 #             (default: the inclusive slice 0p0to1p1; EXCLUDE="" excludes nothing)
 #   LIMIT_STEP  spacing of the mass grid of the expected limits [GeV] (default: 25)
 #   FORMATS   plot formats                             (default: "png pdf")
+#
+# "run_all.sh --print-config" prints the settings (with these defaults) and exits.
+# The output of every step (stdout and stderr, i.e. also warnings and errors) is in OUT/<N>_<step>.log.
 set -euo pipefail
 
-if [ $# -lt 3 ]; then
-  echo "usage: $0 DATA.root SIGNAL.root SIGNAL.root [SIGNAL.root ...]  (at least two signal files)" >&2
-  exit 1
-fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${OUT:-output}"
 LUMI="${LUMI:-680000}"
 XMIN="${XMIN:-150}"
 XMAX="${XMAX:-600}"
 SCAN_MAX="${SCAN_MAX:-200}"
+SCAN_STEP="${SCAN_STEP:-5}"
+MIN_DISTANCE="${MIN_DISTANCE:-10}"
 REBIN_FACTORS="${REBIN_FACTORS:-}"
 SCAN_MAX_UNBINNED="${SCAN_MAX_UNBINNED:-190}"
 CATEGORIES="${CATEGORIES:-(L1SCaloJet_Std_Mjj150dPhi1p0dY\d+p\d+to\d+p\d+)_J1J2_mass}"
 EXCLUDE="${EXCLUDE-L1SCaloJet_Std_Mjj150dPhi1p0dY0p0to1p1_J1J2_mass}"
 LIMIT_STEP="${LIMIT_STEP:-25}"
 FORMATS="${FORMATS:-png pdf}"
+if [ "${1:-}" = "--print-config" ]; then
+  for v in LUMI XMIN XMAX SCAN_MAX SCAN_STEP MIN_DISTANCE REBIN_FACTORS SCAN_MAX_UNBINNED \
+           CATEGORIES EXCLUDE LIMIT_STEP FORMATS; do
+    echo "$v=${!v}"
+  done
+  exit 0
+fi
+if [ $# -lt 3 ]; then
+  echo "usage: $0 DATA.root SIGNAL.root SIGNAL.root [SIGNAL.root ...]  (at least two signal files)" >&2
+  exit 1
+fi
 read -r -a CATEGORY_ARGS <<< "$CATEGORIES"
 read -r -a EXCLUDE_ARGS <<< "$EXCLUDE"
 REBIN_ARGS=()
@@ -55,21 +70,21 @@ DATA="$1"; shift
 mkdir -p "$OUT"
 set -x
 python3 "$HERE/scripts/prepare_inputs.py" --data "$DATA" --signal "$@" --lumi "$LUMI" \
-  --categories "${CATEGORY_ARGS[@]}" --exclude ${EXCLUDE_ARGS[@]+"${EXCLUDE_ARGS[@]}"} -o "$OUT/inputs.root" | tee "$OUT/1_prepare_inputs.log"
+  --categories "${CATEGORY_ARGS[@]}" --exclude ${EXCLUDE_ARGS[@]+"${EXCLUDE_ARGS[@]}"} -o "$OUT/inputs.root" 2>&1 | tee "$OUT/1_prepare_inputs.log"
 python3 "$HERE/scripts/fit_background.py" "$OUT/inputs.root" -o "$OUT/background" \
-  --xmin "$XMIN" --xmax "$XMAX" --scan --scan-max "$SCAN_MAX" ${REBIN_ARGS[@]+"${REBIN_ARGS[@]}"} \
-  --formats $FORMATS | tee "$OUT/2_fit_background.log"
+  --xmin "$XMIN" --xmax "$XMAX" --scan --scan-max "$SCAN_MAX" --scan-step "$SCAN_STEP" ${REBIN_ARGS[@]+"${REBIN_ARGS[@]}"} \
+  --formats $FORMATS 2>&1 | tee "$OUT/2_fit_background.log"
 python3 "$HERE/scripts/fit_signal.py" "$OUT/inputs.root" \
   --background "$OUT/background/background_fits.json" -o "$OUT/signal" \
-  --formats $FORMATS | tee "$OUT/3_fit_signal.log"
+  --min-distance "$MIN_DISTANCE" --formats $FORMATS 2>&1 | tee "$OUT/3_fit_signal.log"
 python3 "$HERE/scripts/parametrize_signal.py" "$OUT/signal/signal_fits.json" \
   --input "$OUT/inputs.root" -o "$OUT/signal_param" --formats $FORMATS \
-  | tee "$OUT/4_parametrize_signal.log"
+  2>&1 | tee "$OUT/4_parametrize_signal.log"
 python3 "$HERE/scripts/build_workspace.py" --input "$OUT/inputs.root" \
   --background "$OUT/background/background_fits.json" \
   --signal "$OUT/signal_param/signal_parametrisation.json" \
-  -o "$OUT/workspace/dijet_workspace.root" | tee "$OUT/5_build_workspace.log"
+  -o "$OUT/workspace/dijet_workspace.root" 2>&1 | tee "$OUT/5_build_workspace.log"
 python3 "$HERE/scripts/make_datacards.py" "$OUT/workspace/dijet_workspace.json" \
-  -o "$OUT/datacards" | tee "$OUT/6_make_datacards.log"
+  -o "$OUT/datacards" 2>&1 | tee "$OUT/6_make_datacards.log"
 python3 "$HERE/scripts/expected_limits.py" "$OUT/datacards/datacards.json" -o "$OUT/limits" \
-  --step "$LIMIT_STEP" --formats $FORMATS | tee "$OUT/7_expected_limits.log"
+  --step "$LIMIT_STEP" --formats $FORMATS 2>&1 | tee "$OUT/7_expected_limits.log"

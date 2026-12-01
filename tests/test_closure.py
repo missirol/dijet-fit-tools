@@ -557,7 +557,8 @@ def test_bias_test_script(run):
 
 def test_bias_test_survives_a_failing_job_and_resumes(run, tmp_path, monkeypatch):
     """A Combine job that fails is recorded (failed_jobs, its toys counted as failed); the other
-    jobs are analysed and the outputs are written. --resume then reruns only the failed job."""
+    jobs are analysed, the outputs are written and the script exits with an error (incomplete
+    bias test). --resume then reruns only the failed job."""
     sys.path.insert(0, str(REPO / "scripts"))
     import bias_test as BT
     masses = expected_masses(run["fit_range"])
@@ -573,9 +574,11 @@ def test_bias_test_survives_a_failing_job_and_resumes(run, tmp_path, monkeypatch
                                       "-o", str(tmp_path), "--masses", str(masses[-1]), "--mu", "0",
                                       "--ntoys", "6", "--toys-per-job", "3", "--fits", "fixed",
                                       "--jobs", "2", "--formats", "png"])
-    BT.main()
+    with pytest.raises(SystemExit, match="bias test is incomplete"):
+        BT.main()
     res = json.loads((tmp_path / "bias_results.json").read_text())
     assert len(res["failed_jobs"]) == 1 and "simulated failure" in res["failed_jobs"][0]["error"]
+    assert res["incomplete"] == ["1 Combine job(s) failed"]
     s = res["points"][0]["summary"]["fixed"]
     assert s["n"] == 3 and s["n_failed"] == 3 and s["n_lost_in_failed_jobs"] == 3
     assert s["n_failed_unexplained"] == 0
@@ -590,7 +593,8 @@ def test_bias_test_survives_a_failing_job_and_resumes(run, tmp_path, monkeypatch
     monkeypatch.setattr(sys, "argv", sys.argv + ["--resume"])
     BT.main()
     res2 = json.loads((tmp_path / "bias_results.json").read_text())
-    assert res2["failed_jobs"] == [] and res2["resumed"] == {"asimov": 1, "toys": 1}
+    assert res2["failed_jobs"] == [] and res2["incomplete"] == []
+    assert res2["resumed"] == {"asimov": 1, "toys": 1}
     assert calls == ["GenerateOnly", "MultiDimFit"]  # one job, one fit mode; no Asimov fit
     s = res2["points"][0]["summary"]["fixed"]
     assert s["n"] == 6 and s["n_failed"] == 0 and s["n_failed_unexplained"] == 0
@@ -614,8 +618,9 @@ def test_bias_test_survives_a_failing_job_and_resumes(run, tmp_path, monkeypatch
 
 
 def test_bias_test_survives_a_failed_asimov_fit(run, tmp_path, monkeypatch):
-    """A failed Asimov fit leaves its mass out (listed in failed_jobs); the other masses keep the
-    seeds they have without the failure (reproducible, compatible with --resume)."""
+    """A failed Asimov fit leaves its mass out (listed in failed_jobs, the script exits with an
+    error after writing its outputs); the other masses keep the seeds they have without the
+    failure (reproducible, compatible with --resume)."""
     sys.path.insert(0, str(REPO / "scripts"))
     import bias_test as BT
     masses = expected_masses(run["fit_range"])
@@ -632,8 +637,10 @@ def test_bias_test_survives_a_failed_asimov_fit(run, tmp_path, monkeypatch):
                                       "-o", str(tmp_path), "--masses", str(first), str(last), "--mu", "0",
                                       "--ntoys", "2", "--toys-per-job", "2", "--fits", "fixed",
                                       "--seed", "500", "--jobs", "1", "--formats", "png"])
-    BT.main()
+    with pytest.raises(SystemExit, match="bias test is incomplete"):
+        BT.main()
     res = json.loads((tmp_path / "bias_results.json").read_text())
+    assert res["incomplete"] == [f"M{first}: Asimov fit failed, mass left out"]
     assert res["masses"] == [last] and [p["mass"] for p in res["points"]] == [last]
     assert [f["generate"] for f in res["failed_jobs"]] == ["asimov"] and res["failed_jobs"][0]["mass"] == first
     assert res["points"][0]["summary"]["fixed"]["n"] == 2
@@ -656,7 +663,8 @@ def test_bias_test_refuses_duplicate_values(run, tmp_path, monkeypatch):
 def test_run_case_driver_resumes_and_keeps_its_configuration(run, tmp_path):
     """studies/run_case.sh: with the workflow marked as done (a copy of this run's outputs), it
     runs only the short bias test and marks it done; a rerun skips both parts; a rerun with
-    another configuration in the same directory is refused."""
+    another configuration in the same directory (other settings, or a changed input file) is
+    refused. The recorded configuration includes the code version and the run_all.sh settings."""
     import shutil
     out = tmp_path / "case"
     shutil.copytree(run["out"], out)
@@ -665,8 +673,9 @@ def test_run_case_driver_resumes_and_keeps_its_configuration(run, tmp_path):
     m = expected_masses(run["fit_range"])[-1]
     env = dict(os.environ, **syn.workflow_config(*run["fit_range"]), BIAS_MASSES=str(m),
                BIAS_NTOYS="4", BIAS_TOYS_PER_JOB="2", BIAS_JOBS="2")
-    cmd = [str(REPO / "studies" / "run_case.sh"), str(out), run["truth"]["files"]["data"],
-           *run["truth"]["files"]["signal"]]
+    data = tmp_path / os.path.basename(run["truth"]["files"]["data"])  # a copy, modified below
+    shutil.copy2(run["truth"]["files"]["data"], data)
+    cmd = [str(REPO / "studies" / "run_case.sh"), str(out), str(data), *run["truth"]["files"]["signal"]]
     p = subprocess.run(cmd, env=env, capture_output=True, text=True)
     assert p.returncode == 0, p.stdout + p.stderr
     assert "workflow (steps 1-7): done before, skipped" in p.stdout
@@ -678,6 +687,13 @@ def test_run_case_driver_resumes_and_keeps_its_configuration(run, tmp_path):
     assert p.returncode == 0 and "bias test (step 8): done before, skipped" in p.stdout, p.stdout + p.stderr
     p = subprocess.run(cmd, env=dict(env, BIAS_NTOYS="6"), capture_output=True, text=True)
     assert p.returncode != 0 and "another configuration" in p.stderr and "BIAS_NTOYS" in p.stderr
+    config = (out / "case_config.txt").read_text().splitlines()
+    assert config[0].startswith("code: ") and f"XMIN={run['fit_range'][0]:g}" in config
+    assert any(line.startswith("SCAN_STEP=") for line in config)
+    st = data.stat()
+    os.utime(data, (st.st_atime, st.st_mtime + 10))  # the same file name with other contents
+    p = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    assert p.returncode != 0 and "another configuration" in p.stderr and "input:" in p.stderr
 
 
 def test_make_datacards_detects_a_shape_mismatch(ROOT, run):

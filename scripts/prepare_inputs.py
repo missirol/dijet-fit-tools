@@ -72,10 +72,9 @@ def main():
         cats, used = select_categories(histogram_names(fdata), args.categories, args.exclude)
     except (ValueError, re.error) as exc:  # bad regex or duplicate category names
         sys.exit(f"ERROR: category selection: {exc}")
-    for pat, n in used.items():
-        if n == 0:
-            print(f"WARNING: --categories pattern '{pat}' selects no histogram in {args.data}",
-                  file=sys.stderr)
+    unused = [pat for pat, n in used.items() if n == 0]
+    if unused:  # e.g. a typo: the case would run with fewer categories (categories are never dropped)
+        sys.exit(f"ERROR: --categories pattern(s) {unused} select no histogram in {args.data}")
     if not cats:
         sys.exit(f"ERROR: no histogram of {args.data} matches the --categories patterns")
     print(f"{len(cats)} categories: " + ", ".join(f"{c} <- {cats[c]}" for c in sorted(cats)))

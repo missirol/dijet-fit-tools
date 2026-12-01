@@ -152,6 +152,8 @@ def main():
     def run(m):
         log = work / f"M{m}.log"
         log.unlink(missing_ok=True)
+        # the output of an earlier run would be read as this run's result if Combine fails
+        (work / f"higgsCombine.M{m}.AsymptoticLimits.mH{m}.root").unlink(missing_ok=True)
         try:
             C.run(combine_command(ws, m), cwd=work, log=log)
             return m, 0
