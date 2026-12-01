@@ -790,7 +790,7 @@ def acceptable(fit, pvalue_threshold):
     return fit_quality_ok(fit) and fit["pvalue"] > pvalue_threshold
 
 
-def select_functions(fits, nbins, pvalue_threshold=0.05, ftest_threshold=0.05, max_alternates=4,
+def select_functions(fits, nbins, pvalue_threshold=0.05, ftest_threshold=0.05, max_alternates=5,
                      family_max_only=False):
     """Choose the functions of the RooMultiPdf: a default and up to `max_alternates` alternates.
 
@@ -800,7 +800,10 @@ def select_functions(fits, nbins, pvalue_threshold=0.05, ftest_threshold=0.05, m
        (F-test p-value < ftest_threshold) and its own fit is acceptable; otherwise stop. The
        family contributes its acceptable orders from the lowest one up to this highest order.
     3. Default: among the highest orders of the families, the one with the largest p-value.
-    4. Alternates: the other contributed functions, ranked by p-value, at most max_alternates.
+    4. Alternates, at most max_alternates: first the highest orders of the other families, ranked
+       by p-value, so that every family with an acceptable function is represented (with 6
+       families and the default of 5 alternates, all of them fit); then the other contributed
+       functions (lower orders), ranked by p-value.
        With family_max_only, a family contributes only its highest order (at most one function
        per family in the RooMultiPdf).
 
@@ -856,7 +859,10 @@ def select_functions(fits, nbins, pvalue_threshold=0.05, ftest_threshold=0.05, m
         return verdict, None
     default = max(family_max.values(), key=lambda f: f["pvalue"])
     verdict[default["name"]] = "pass (default)"
-    others = sorted((f for f in candidates if f is not default), key=lambda f: -f["pvalue"])
+    tops = [f for f in family_max.values() if f is not default]
+    others = (sorted(tops, key=lambda f: -f["pvalue"])
+              + sorted((f for f in candidates if f is not default and f not in tops),
+                       key=lambda f: -f["pvalue"]))
     for k, f in enumerate(others, start=1):
         verdict[f["name"]] = (f"pass (alternate {k})" if k <= max_alternates
                               else f"not used: beyond the {max_alternates} alternates")

@@ -96,6 +96,67 @@ def test_sumw2_and_counts_give_the_same_uncertainties(ROOT, fit_range, integrate
     assert b["params"]["norm"]["error"] == pytest.approx(WEIGHT * np.sqrt(h.Integral() / WEIGHT), rel=0.02)
 
 
+def test_unconverged_fit_is_repeated(ROOT, fit_range, monkeypatch):
+    """A minimisation that ends with status != 0 is repeated from where it stopped, before the
+    next step of the fit; the result counts only if the repetition ends with status 0."""
+    h = asimov_template(ROOT, fit_range, "asimov_retry")
+    m = truth_for(fit_range)["mean"]
+    ref = S.fit_signal(ROOT, h, m, "t_r0")
+    assert all(st["retries"] == 0 for st in ref["stages"])
+
+    class Unconverged:  # a fit result that reports Minuit status 3 (EDM above the tolerance)
+        def __init__(self, r):
+            self._r = r
+
+        def status(self):
+            return 3
+
+        def __getattr__(self, name):
+            return getattr(self._r, name)
+
+    real, calls = ROOT.RooExtendPdf.fitTo, []
+
+    def fake(self, *args, **kw):
+        r = real(self, *args, **kw)
+        calls.append(1)
+        return Unconverged(r) if len(calls) == 3 else r  # the first minimisation of stage 3 fails
+
+    monkeypatch.setattr(ROOT.RooExtendPdf, "fitTo", fake)
+    r = S.fit_signal(ROOT, h, m, "t_r1")
+    assert len(r["stages"]) == len(ref["stages"])
+    assert r["stages"][2]["retries"] == 1 and r["stages"][2]["status"] == 0
+    assert S.fit_ok(r) and r["status"] == 0
+
+
+def test_fit_that_never_converges_fails(ROOT, fit_range, monkeypatch):
+    """If every repetition of a minimisation ends with status != 0, the fit is not rescued: each
+    stage records MAX_RETRIES repetitions and the final fit fails (status != 0)."""
+    h = asimov_template(ROOT, fit_range, "asimov_noconv")
+    m = truth_for(fit_range)["mean"]
+
+    class Unconverged:
+        def __init__(self, r):
+            self._r = r
+
+        def status(self):
+            return 3
+
+        def __getattr__(self, name):
+            return getattr(self._r, name)
+
+    real, calls = ROOT.RooExtendPdf.fitTo, []
+
+    def fake(self, *args, **kw):
+        calls.append(1)
+        return Unconverged(real(self, *args, **kw))
+
+    monkeypatch.setattr(ROOT.RooExtendPdf, "fitTo", fake)
+    r = S.fit_signal(ROOT, h, m, "t_nc")
+    assert all(st["retries"] == S.MAX_RETRIES and st["status"] == 3 for st in r["stages"])
+    assert len(calls) == len(r["stages"]) * (S.MAX_RETRIES + 1)
+    assert r["status"] == 3 and not S.fit_ok(r)
+
+
 def test_undetermined_tail_is_fixed(ROOT, fit_range):
     """A right tail starting beyond the fit range is fixed, not left floating."""
     edges = fit_edges(fit_range)

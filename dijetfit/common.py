@@ -56,8 +56,10 @@ def category_labels(cats):
 
 
 def mass_from_filename(path):
-    m = re.search(r"_M(\d+)_", Path(path).name)
-    return int(m.group(1)) if m else None
+    """The signal mass in the file name, written `_M<mass>_` or `_M_<mass>_`; None if there is no
+    such part, or if there are several with different masses (ambiguous, e.g. `..._M2_..._M_300_...`)."""
+    masses = {int(m) for m in re.findall(r"_M_?(\d+)(?=_)", Path(path).name)}
+    return masses.pop() if len(masses) == 1 else None
 
 
 def setup_root(load_combine=False):

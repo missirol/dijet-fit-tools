@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Step 1: collect the m_jj histograms of all analysis categories into one ROOT file.
 
-Input : one ROOT file per signal mass point (Z'->qq, mass parsed from '_M<mass>_' in the
-        file name) and one data file.
+Input : one ROOT file per signal mass point (mass parsed from '_M<mass>_' or '_M_<mass>_' in
+        the file name, which must contain only one such mass) and one data file.
 Output: a ROOT file with, for every category CAT (rapidity-separation slice),
             CAT/data_obs          data, copied unchanged
             CAT/ZprimeQQ_<MASS>   signal, scaled by  lumi / N_processed
         where N_processed is the integral of the histogram 'eventsProcessed' of the same
         signal file and lumi is in nb^-1. The signal histograms are therefore the expected
-        yields for sigma(pp->Z'->qq) = 1 nb.
+        yields for a signal cross section of 1 nb (the name ZprimeQQ is a label only).
 
 Categories are selected with regular expressions (--categories, optionally --exclude): a
 histogram of the data file is used if its whole name matches one of the --categories
@@ -84,7 +84,8 @@ def main():
     for path in args.signal:
         mass = mass_from_filename(path)
         if mass is None:
-            sys.exit(f"ERROR: cannot parse the mass ('_M<mass>_') from the file name {path}")
+            sys.exit(f"ERROR: cannot parse a unique mass ('_M<mass>_' or '_M_<mass>_') from the "
+                     f"file name {path}")
         if mass in signals:
             sys.exit(f"ERROR: two signal files for mass {mass}")
         signals[mass] = path

@@ -125,7 +125,9 @@ next order is taken while it is significantly better (F-test p-value < 0.05,
 `--ftest-threshold`) and its fit is acceptable. The `RooMultiPdf` of the category contains:
 
 * the default: among the families' highest orders, the one with the largest p-value;
-* up to 4 alternates (`--max-alternates`): the other acceptable functions, of order at most
+* up to 5 alternates (`--max-alternates`), so up to 6 functions: first the highest order of
+  each other family with an acceptable function, ranked by p-value (so every such family is
+  represented: there are 6 families), then the other acceptable functions, of order at most
   their family's highest order, ranked by p-value.
 
 With `--alternates family-max`, only the highest order of each family is used (at most one
@@ -155,7 +157,10 @@ step of the workflow.
 Double-sided `RooCrystalBall` (common σ). The fit releases the parameters in stages
 (core, then tail onsets α, then tail exponents n); a tail parameter that the template does not
 determine (the tail lies outside the fit range, or n runs to its limit, i.e. the tail is
-exponential) is fixed and recorded in `signal_fits.json`. The templates are weighted (MC counts
+exponential) is fixed and recorded in `signal_fits.json`. A minimisation that has not
+converged (Minuit status ≠ 0, e.g. EDM just above the tolerance) is repeated from where it
+stopped, up to twice, before the next step (recorded as `retries` per stage); the fit passes
+only if it ends with status 0. The templates are weighted (MC counts
 × L / N_processed); by default they are fitted as weighted histograms with SumW2-corrected
 uncertainties; for the fit the weights are rescaled to a mean of 1 (and the yield scaled back),
 because Minuit's convergence criterion depends on the overall scale of the likelihood.
@@ -309,5 +314,5 @@ The synthetic inputs can also be generated on their own: `python tests/synthetic
 ## Inputs
 
 ROOT input files are **never committed** to this repository (`*.root` is git-ignored). The
-signal mass is read from the signal file name, which must contain `_M<mass>_` (e.g.
-`SIGNAL_M300_v1.root`).
+signal mass is read from the signal file name, which must contain `_M<mass>_` or `_M_<mass>_`
+(e.g. `SIGNAL_M300_v1.root`, `SIGNAL_M_300_v1.root`).

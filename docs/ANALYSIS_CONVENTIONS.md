@@ -36,11 +36,13 @@ code, the tests and this file. How the workflow implements them is described in
 - A background fit is acceptable only with p > 5%, fit status 0, covariance quality 3 and no
   parameter at a limit. RooFit warnings do not by themselves fail a fit; there is no cut on pulls.
 - Families: those of the analysis note's background table (dijet, moddijet, ua2, modexp,
-  polypow, polyext), plus ua23 (not in the note).
+  polypow, polyext). ua23 (not in the note) is the lowest order of the ua2 family, i.e. part of
+  its F-test sequence (orders 3–6), not a family of its own.
 - Per family (its orders), standard F-tests (5%) from the lowest acceptable order give the
-  highest order. Default function = the family maximum with the largest p-value; up to 4
-  alternates = the other acceptable orders up to their family maximum, ranked by p-value
-  (RooMultiPdf: up to 5 functions).
+  highest order. Default function = the family maximum with the largest p-value. Up to 5
+  alternates (RooMultiPdf: up to 6 functions), so that every family with an acceptable function
+  is represented: first the highest orders of the other families, ranked by p-value, then the
+  other acceptable orders up to their family maximum, ranked by p-value.
 
 ## Signal model
 
