@@ -15,7 +15,7 @@ RUN_ALL = REPO / "run_all.sh"
 
 def print_config(**env):
     clean = {k: v for k, v in os.environ.items()
-             if k not in ("LUMI", "XMIN", "XMAX", "SCAN_MAX", "SCAN_STEP", "MIN_DISTANCE",
+             if k not in ("LUMI", "SIGNAL_LABEL", "XMIN", "XMAX", "SCAN_MAX", "SCAN_STEP", "MIN_DISTANCE",
                           "REBIN_FACTORS", "SCAN_MAX_UNBINNED", "CATEGORIES", "EXCLUDE",
                           "LIMIT_STEP", "FORMATS")}
     p = subprocess.run([str(RUN_ALL), "--print-config"], env=dict(clean, **env),
@@ -43,6 +43,8 @@ def test_run_all_prints_its_configuration():
         assert v in documented, v
         assert float(cfg[v]) == float(documented[v]), (v, cfg[v], documented[v])
     assert cfg["MIN_DISTANCE"] == "10" and cfg["SCAN_MAX_UNBINNED"] == "190"
+    assert cfg["SIGNAL_LABEL"] == "signal"
+    assert print_config(SIGNAL_LABEL="RS graviton")["SIGNAL_LABEL"] == "RS graviton"
     assert print_config(XMIN="172", EXCLUDE="")["XMIN"] == "172"
     assert print_config(EXCLUDE="")["EXCLUDE"] == ""  # EXCLUDE="" excludes nothing
 
@@ -53,7 +55,7 @@ def test_run_all_passes_its_settings_and_logs_stderr():
     text = RUN_ALL.read_text()
     tees = [line for line in text.splitlines() if "| tee" in line]
     assert len(tees) == 7 and all("2>&1 | tee" in line for line in tees), tees
-    for opt, var in (("--scan-step", "SCAN_STEP"), ("--min-distance", "MIN_DISTANCE"),
+    for opt, var in (("--signal-label", "SIGNAL_LABEL"), ("--scan-step", "SCAN_STEP"), ("--min-distance", "MIN_DISTANCE"),
                      ("--scan-max", "SCAN_MAX"), ("--step", "LIMIT_STEP"), ("--lumi", "LUMI")):
         assert f'{opt} "${var}"' in text, opt
 

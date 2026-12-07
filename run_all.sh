@@ -9,6 +9,7 @@
 # Environment variables (optional):
 #   OUT       output directory                         (default: output)
 #   LUMI      integrated luminosity in nb^-1           (default: 680000)
+#   SIGNAL_LABEL  description of the signal in the plots, e.g. "RS graviton" (default: signal)
 #   XMIN      lower edge of the fit range [GeV]        (default: 150; scanned upwards if needed)
 #   XMAX      upper edge of the fit range [GeV]        (default: 600)
 #   SCAN_MAX  largest lower edge allowed [GeV]         (default: 200; if a category still has no
@@ -36,6 +37,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${OUT:-output}"
 LUMI="${LUMI:-680000}"
+SIGNAL_LABEL="${SIGNAL_LABEL:-signal}"
 XMIN="${XMIN:-150}"
 XMAX="${XMAX:-600}"
 SCAN_MAX="${SCAN_MAX:-200}"
@@ -48,7 +50,7 @@ EXCLUDE="${EXCLUDE-L1SCaloJet_Std_Mjj150dPhi1p0dY0p0to1p1_J1J2_mass}"
 LIMIT_STEP="${LIMIT_STEP:-25}"
 FORMATS="${FORMATS:-png pdf}"
 if [ "${1:-}" = "--print-config" ]; then
-  for v in LUMI XMIN XMAX SCAN_MAX SCAN_STEP MIN_DISTANCE REBIN_FACTORS SCAN_MAX_UNBINNED \
+  for v in LUMI SIGNAL_LABEL XMIN XMAX SCAN_MAX SCAN_STEP MIN_DISTANCE REBIN_FACTORS SCAN_MAX_UNBINNED \
            CATEGORIES EXCLUDE LIMIT_STEP FORMATS; do
     echo "$v=${!v}"
   done
@@ -69,7 +71,7 @@ DATA="$1"; shift
 
 mkdir -p "$OUT"
 set -x
-python3 "$HERE/scripts/prepare_inputs.py" --data "$DATA" --signal "$@" --lumi "$LUMI" \
+python3 "$HERE/scripts/prepare_inputs.py" --data "$DATA" --signal "$@" --lumi "$LUMI" --signal-label "$SIGNAL_LABEL" \
   --categories "${CATEGORY_ARGS[@]}" --exclude ${EXCLUDE_ARGS[@]+"${EXCLUDE_ARGS[@]}"} -o "$OUT/inputs.root" 2>&1 | tee "$OUT/1_prepare_inputs.log"
 python3 "$HERE/scripts/fit_background.py" "$OUT/inputs.root" -o "$OUT/background" \
   --xmin "$XMIN" --xmax "$XMAX" --scan --scan-max "$SCAN_MAX" --scan-step "$SCAN_STEP" ${REBIN_ARGS[@]+"${REBIN_ARGS[@]}"} \

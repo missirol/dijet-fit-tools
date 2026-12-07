@@ -32,6 +32,7 @@ The settings are the environment variables of `run_all.sh` (see its header):
 | `SCAN_STEP` | step of the scan of the lower edge [GeV] | 5 |
 | `MIN_DISTANCE` | signal masses closer than this to an edge of the fit range are dropped [GeV] | 10 |
 | `LUMI` | integrated luminosity [nb⁻¹] | 680000 |
+| `SIGNAL_LABEL` | description of the signal in the plots (e.g. `RS graviton`) | `signal` |
 | `LIMIT_STEP` | spacing of the mass grid of the expected limits [GeV] | 25 |
 
 and those of the bias test in `studies/run_case.sh` (`BIAS_MU`, `BIAS_NTOYS`, `BIAS_GENERATE`,

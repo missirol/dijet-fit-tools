@@ -8,7 +8,9 @@ Output: a ROOT file with, for every category CAT (rapidity-separation slice),
             CAT/ZprimeQQ_<MASS>   signal, scaled by  lumi / N_processed
         where N_processed is the integral of the histogram 'eventsProcessed' of the same
         signal file and lumi is in nb^-1. The signal histograms are therefore the expected
-        yields for a signal cross section of 1 nb (the name ZprimeQQ is a label only).
+        yields for a signal cross section of 1 nb (ZprimeQQ is only the internal name of the
+        signal process). --signal-label is the description of the signal in the plots (e.g.
+        "RS graviton"), stored as TNamed 'signal_label'.
 
 Categories are selected with regular expressions (--categories, optionally --exclude): a
 histogram of the data file is used if its whole name matches one of the --categories
@@ -26,7 +28,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from dijetfit.common import (DATA_NAME, mass_from_filename, select_categories,  # noqa: E402
+from dijetfit.common import (DATA_NAME, SIGNAL_LABEL, mass_from_filename, select_categories,  # noqa: E402
                              setup_root, signal_hist_name)
 
 
@@ -50,6 +52,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", required=True, help="data ROOT file")
     ap.add_argument("--signal", nargs="+", required=True, help="signal ROOT files (one per mass)")
+    ap.add_argument("--signal-label", default=SIGNAL_LABEL,
+                    help=f"description of the signal in plots, e.g. 'RS graviton' (default: '{SIGNAL_LABEL}')")
     ap.add_argument("--lumi", type=float, default=680000.0,
                     help="integrated luminosity in nb^-1 (default: 680000)")
     ap.add_argument("--nevents-hist", default="eventsProcessed",
@@ -128,7 +132,7 @@ def main():
             if h.GetSumw2N() == 0:
                 h.Sumw2()
             h.Scale(scale)
-            h.SetTitle(f"Z'->qq M={mass} GeV, sigma=1 nb, L={args.lumi:g}/nb, {cat}")
+            h.SetTitle(f"{args.signal_label} M={mass} GeV, sigma=1 nb, L={args.lumi:g}/nb, {cat}")
             out.Get(cat).WriteObject(h, signal_hist_name(mass))
             yields[(cat, mass)] = h.Integral()
         f.Close()
@@ -141,6 +145,7 @@ def main():
                        + "; ".join(f"M{m}={Path(p).name}" for m, p in sorted(signals.items())))
     out.cd()
     meta.Write()
+    ROOT.TNamed("signal_label", args.signal_label).Write()
     out.Close()
 
     masses = sorted(signals)

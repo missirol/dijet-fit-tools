@@ -9,7 +9,8 @@ from pathlib import Path
 
 SQRTS = 13600.0  # GeV
 
-SIGNAL_PROCESS = "ZprimeQQ"
+SIGNAL_PROCESS = "ZprimeQQ"  # internal name of the signal process (histograms, workspace, datacards)
+SIGNAL_LABEL = "signal"  # default description of the signal in plots (prepare_inputs.py --signal-label)
 DATA_NAME = "data_obs"
 
 
@@ -53,6 +54,13 @@ def category_labels(cats):
     prefix = os.path.commonprefix(cats)
     cut = prefix.rfind("_") + 1
     return {c: c[cut:] or c for c in cats}
+
+
+def signal_label(tfile):
+    """The description of the signal in plots, stored by prepare_inputs.py in the inputs file
+    (TNamed 'signal_label'); SIGNAL_LABEL for files written without it."""
+    obj = tfile.Get("signal_label")
+    return obj.GetTitle() if obj and obj.InheritsFrom("TNamed") else SIGNAL_LABEL
 
 
 def masses_inside(masses, xmin, xmax, min_distance):

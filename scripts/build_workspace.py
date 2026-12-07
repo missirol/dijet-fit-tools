@@ -100,7 +100,7 @@ def main():
         print(f"WARNING: the categories have different signal mass points; MH is limited to the "
               f"common range [{lo_m}, {hi_m}] GeV", file=sys.stderr)
     all_masses = [lo_m, hi_m]
-    mh = ROOT.RooRealVar(MASS_VAR, "m_{Z'} [GeV]", 0.5 * (lo_m + hi_m), lo_m, hi_m)
+    mh = ROOT.RooRealVar(MASS_VAR, "signal mass [GeV]", 0.5 * (lo_m + hi_m), lo_m, hi_m)
     # the mass hypothesis is a fixed parameter: Combine sets it with -m; if it were floating,
     # Combine would fit it as a free parameter
     mh.setConstant(True)
@@ -139,7 +139,7 @@ def main():
                 name = f"{sp}_norm" if k == "norm" else f"{sp}_{k}"
                 fv[k] = ROOT.RooFormulaVar(name, f"{k}(MH), {c}", expr, ROOT.RooArgList(mh))
                 keep.append(fv[k])
-            spdf = ROOT.RooCrystalBall(sp, f"Z'->qq signal, {c}", x, *[fv[k] for k in CB_PARAMS])
+            spdf = ROOT.RooCrystalBall(sp, f"signal, {c}", x, *[fv[k] for k in CB_PARAMS])
             B.set_bin_sum_normalisation(spdf, nbins)  # as the background and the signal fits
             wimport(w, spdf, ROOT)
             wimport(w, fv["norm"], ROOT)

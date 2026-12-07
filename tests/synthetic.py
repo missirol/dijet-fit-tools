@@ -35,6 +35,7 @@ SQRTS = 13600.0
 HIST_RANGE = (100.0, 800.0)
 BIN_WIDTH = 1.0
 LUMI = 1000.0            # nb^-1 given to prepare_inputs.py
+SIGNAL_LABEL = "synthetic signal"  # description of the signal in the plots
 N_GENERATED = 1_000_000  # signal events processed per mass point
 FIT_MASSES = (200, 300, 400, 500)
 VALIDATION_MASSES = (350,)
@@ -190,7 +191,7 @@ def workflow_config(xmin, xmax, scan_max=None):
     """Settings for run_all.sh matching the synthetic inputs (environment variables). The scan
     may raise the lower edge up to scan_max (default: xmin + 60 GeV)."""
     return dict(
-        LUMI=str(LUMI), XMIN=f"{xmin:g}", XMAX=f"{xmax:g}",
+        LUMI=str(LUMI), SIGNAL_LABEL=SIGNAL_LABEL, XMIN=f"{xmin:g}", XMAX=f"{xmax:g}",
         SCAN_MAX=f"{scan_max if scan_max is not None else xmin + 60.0:g}",
         CATEGORIES=f"({CATEGORY_PREFIX}\\d+p\\d+to\\d+p\\d+){CATEGORY_SUFFIX}",
         EXCLUDE=f"{CATEGORY_PREFIX}{INCLUSIVE}{CATEGORY_SUFFIX}", LIMIT_STEP=str(LIMIT_STEP),
