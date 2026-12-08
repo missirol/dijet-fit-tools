@@ -30,7 +30,7 @@ graviton); its description in the plots is `SIGNAL_LABEL` of `run_all.sh` (`prep
 | `data_obs_CAT` | `RooDataHist` | observed data in the fit range |
 | `ZprimeQQ_CAT` | `RooCrystalBall` | signal shape: double-sided Crystal Ball with common sigma |
 | `ZprimeQQ_CAT_mean`, `_sigma`, `_alphaL`, `_nL`, `_alphaR`, `_nR` | `RooFormulaVar(MH)` | signal shape parameters as functions of `MH` |
-| `ZprimeQQ_CAT_norm` | `RooFormulaVar(MH)` | expected signal yield **inside the fit range** for a signal cross section of **1 nb** and the luminosity given to `prepare_inputs.py` (default 680000 nb⁻¹) |
+| `ZprimeQQ_CAT_norm` | `RooFormulaVar(MH)` | expected signal yield **inside the fit range** for a signal cross section of **1 nb** and the luminosity given to `prepare_inputs.py` (`LUMI` of `run_all.sh`, default 680000 nb⁻¹) |
 | `bkg_CAT` | `RooMultiPdf` (Combine) | background model: discrete choice among the accepted functions |
 | `pdfindex_CAT` | `RooCategory` | index of the background function used by `bkg_CAT`; default (index 0) = the F-test-selected family maximum with the largest goodness-of-fit p-value |
 | `<func>_c<i>_CAT` | `RooConstVar` | per-fit constants of the formula of background function `<func>` (decorrelation matrix, centres, reference mass; see below) |
@@ -81,7 +81,10 @@ Notes:
   (plateau, a, b), `cov_shape` of (a, b), `nuisance_basis` (the columns √λ_j v_j), `derived` μ, σ
   with errors, the fit quality and the p-value) and `turnon/plots/turnon_CAT.*`;
   `background_fits.json` repeats them per category (`turnon`: `function`, `fit_range`, `m0`,
-  `scale`, `params`, `derived`, `cov_shape`, `nuisance_basis`, `pvalue` of the efficiency fit)
+  `scale`, `params`, `derived`, `cov_shape`, `nuisance_basis`, `pvalue` of the efficiency fit;
+  `shape_at_xmin`, the turn-on shape (efficiency / plateau) at the lower edge of the background
+  fit range; `off_plateau_at_fit_range_max`, 1 − the shape at the upper edge of the turn-on fit
+  range, and a `warning` if it exceeds 10⁻³ while the background fit range extends beyond it)
   and per fit (`turnon`: the fixed a, b, m0, scale). `dijet_workspace.json` has, per category,
   `turnon` (null without a turn-on): `nuisances` (the names of e1, e2), `params` (the names of
   a, b, m0, scale), `values` and `errors` of a and b, `constants` (m0, scale), `derived` (μ, σ

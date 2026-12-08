@@ -121,6 +121,36 @@ def test_bias_summary_by_hand():
     assert empty["n"] == 0 and math.isnan(empty["bias_over_sigma"])
 
 
+def test_bias_threshold_is_a_warning_above_half_a_sigma():
+    """The agreed threshold: |bias| > 0.5 sigma is flagged (a warning); exactly 0.5 and an
+    undefined bias are not."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import bias_test as BT
+    assert BT.BIAS_THRESHOLD == 0.5
+    assert BT.above_threshold(0.51, 0.5) and BT.above_threshold(-0.51, 0.5)
+    assert not BT.above_threshold(0.5, 0.5) and not BT.above_threshold(-0.49, 0.5)
+    assert not BT.above_threshold(float("nan"), 0.5)
+
+
+def test_bias_rfit_plot_expected_toys(ROOT):
+    """The Gaussian fit of the r_fit plots: the expected toys per bin (pull sub-pad) add up to
+    the toys in the range, and follow the histogram (regression: they were off by the bin width)."""
+    import sys
+    from pathlib import Path
+    import numpy as np
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import bias_test as BT
+    v = np.random.default_rng(3).normal(1.0, 0.1, 2000)
+    h, f, expected = BT.binned_gauss_fit(ROOT, "t_rfit", "r", v, 0.6, 1.4)
+    n = h.Integral()
+    assert sum(expected) == pytest.approx(n, rel=0.02)
+    peak = h.FindFixBin(1.0)
+    assert expected[peak - 1] == pytest.approx(h.GetBinContent(peak), rel=0.15)
+    assert f.GetParameter(1) == pytest.approx(1.0, abs=0.01)
+
+
 def test_bias_test_asimov_result_validity():
     """The Asimov fit for sigma_r (MultiDimFit --algo singles) is valid only with a result and two
     positive uncertainties inside the r range; otherwise bias_test.py tries a narrower range

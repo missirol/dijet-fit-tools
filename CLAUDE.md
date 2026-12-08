@@ -11,6 +11,9 @@ category, a RooWorkspace and Combine datacards, expected limits and bias tests.
 - [studies/cases/README.md](studies/cases/README.md): how to configure and run an analysis case.
 - [docs/REPRODUCE.md](docs/REPRODUCE.md): the individual commands of a case (steps 1–8), to
   reproduce or partly rerun it by hand; keep it in sync with `run_all.sh` and `studies/run_case.sh`.
+- Settings of a case have their defaults only in `run_all.sh` and `studies/run_case.sh` (bias
+  test): the scripts require them, with no argparse default (`tests/test_drivers.py`,
+  `CASE_OPTIONS`); add new settings the same way.
 - The repository holds the code, the instructions to run it and the analysis criteria behind
   it, **not the results of analysis cases**: report results to the user (and as PR comments
   when asked), do not commit them.

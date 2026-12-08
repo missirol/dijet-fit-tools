@@ -42,14 +42,21 @@ Otherwise the environment's Python can load the other ROOT's libraries or bindin
 
 runs steps 1-7 below (outputs in `output/`, logs `output/<N>_<step>.log` with stdout and
 stderr; the settings are environment variables listed in the header of `run_all.sh`, and
-`./run_all.sh --print-config` prints them with their defaults). Each step is
+`./run_all.sh --print-config` prints them with their defaults, except the output directory `OUT`). Each step is
 a separate script with `--help`; every step reads only the outputs of the previous ones, so
-any step can be re-run on its own. The bias test (step 8) is CPU-intensive and is run
+any step can be re-run on its own. The settings of a case have their defaults only in
+`run_all.sh` (and, for the bias test, in `studies/run_case.sh`): the scripts require them on the
+command line (`--lumi`, `--signal-label`, `--xmin/--xmax`, `--scan-max`, `--scan-step`,
+`--min-distance`, `--step`, the bias-test settings, ...), so that a script run by hand cannot
+use a different value silently (checked by `tests/test_drivers.py`). Defaults in the scripts
+remain only for analysis criteria that are not settings of a case (e.g. `--pvalue-threshold`,
+see [docs/ANALYSIS_CONVENTIONS.md](docs/ANALYSIS_CONVENTIONS.md)), output paths, plot formats
+and parallelism. The bias test (step 8) is CPU-intensive and is run
 separately (see [Bias test](#bias-test-step-8)).
 
 | step | script | does | main outputs |
 |---|---|---|---|
-| 1 | `scripts/prepare_inputs.py` | collects the m_jj histograms of the categories selected by regular expressions (`--categories`, `--exclude`; the category name is the first capture group); data unchanged, signal scaled to σ = 1 nb: × `--lumi` (nb⁻¹, default 680000) / integral of `eventsProcessed`; `--signal-label` (`SIGNAL_LABEL` in `run_all.sh`) describes the signal in the plots (`ZprimeQQ` is only the internal process name) | `inputs.root` with `CAT/data_obs`, `CAT/ZprimeQQ_<MASS>`, TNamed `provenance` and `signal_label`; with `--turnon-data`, `CAT/turnon_denominator`, `CAT/turnon_numerator` |
+| 1 | `scripts/prepare_inputs.py` | collects the m_jj histograms of the categories selected by regular expressions (`--categories`, `--exclude`; the category name is the first capture group); data unchanged, signal scaled to σ = 1 nb: × `--lumi` (nb⁻¹, `LUMI` in `run_all.sh`, default 680000) / integral of `eventsProcessed`; `--signal-label` (`SIGNAL_LABEL` in `run_all.sh`) describes the signal in the plots (`ZprimeQQ` is only the internal process name) | `inputs.root` with `CAT/data_obs`, `CAT/ZprimeQQ_<MASS>`, TNamed `provenance` and `signal_label`; with `--turnon-data`, `CAT/turnon_denominator`, `CAT/turnon_numerator` |
 | 1b | `scripts/fit_turnon.py` | only with `TURNON_DATA` (trigger turn-on, see below): fits the efficiency of the online filter per category, plateau × ½(1 + erf((m − μ)/σ)) = plateau × Φ(a + b (m − m0)/scale), in `TURNON_XMIN`–`TURNON_XMAX` (default 130–500 GeV) | `turnon/turnon_fits.json`, `turnon_summary.md`, plots |
 | 2 | `scripts/fit_background.py` | fits candidate background functions to `data_obs` per category; selects the passing ones; with `--scan`, chooses the common fit range (per-category rebinning only for studies, with `--rebin-factors`; `--rebin CAT=N` fixes it without a scan) | `background_fits.json`, `background_summary.md`, plots |
 | 3 | `scripts/fit_signal.py` | fits each signal template with a double-sided Crystal Ball, in the same range/binning | `signal_fits.json`, `signal_summary.md`, plots |
@@ -90,7 +97,9 @@ same histogram for the events passing the filter, whose name adds `TURNON_TAG`, 
   (10⁻³, 1 − 10⁻⁶)) or b ≤ 0 (the analysis case then fails); the p-value is reported;
 * `fit_background.py --turnon turnon/turnon_fits.json` multiplies every background function by
   Φ(a + b (m − m0)/scale) with a and b fixed to the efficiency fit (the plateau is absorbed by
-  the yield); the starting values include it;
+  the yield); the starting values include it. It warns if a turn-on is not on its plateau
+  (1 − efficiency/plateau > 10⁻³) at `TURNON_XMAX` while the fit range extends beyond it, and the
+  summary gives efficiency/plateau at the lower edge of the fit range;
 * `build_workspace.py` writes a and b as functions of two nuisance parameters per category
   (eigenvectors of their covariance), and `make_datacards.py` constrains them with unit
   Gaussians (`param 0 1`), uncorrelated across categories;
@@ -105,8 +114,8 @@ Without `TURNON_DATA` (the default, e.g. for L1T jets) nothing changes.
 The fit range is the same for all categories and is always given on the command line
 (`--xmin/--xmax`); the scripts have no built-in range. The analysis defaults live in
 `run_all.sh` (150–600 GeV, scan up to a lower edge of 200 GeV, the highest allowed),
-overridable with environment variables. With `--scan` the lower edge is raised in 5 GeV steps
-(up to `--scan-max`) until every category has at least one passing function. Every step is
+overridable with environment variables. With `--scan` the lower edge is raised in `--scan-step`
+steps (`SCAN_STEP`, default 5 GeV; up to `--scan-max`) until every category has at least one passing function. Every step is
 logged. Nothing in the code depends on the value of the lower edge (the background functions
 are written in m/√s and a reference mass from the fit range, the signal masses kept follow from
 the range): any XMIN works, provided the data are filled from there. `fit_background.py` stops
@@ -220,7 +229,7 @@ fitted with the envelope and with the generating function fixed).
 
 ```
 CATEGORIES='(L1SCaloJet_Std_Opt1dRap\d+p\d+to\d+p\d+dPhi\d+p\d+to\d+p\d+)_J1J2_mass' EXCLUDE="" XMIN=170 \
-  setup/envrun.sh studies/run_case.sh out/opt1 DATA.root SIGNAL_M200_*.root SIGNAL_M300_*.root ...
+  setup/envrun.sh studies/run_case.sh output/opt1 DATA.root SIGNAL_M200_*.root SIGNAL_M300_*.root ...
 ```
 
 Each part leaves a marker when it finishes, so the same command continues an interrupted run
@@ -235,8 +244,10 @@ reproduce a case by hand or rerun one step, are in [docs/REPRODUCE.md](docs/REPR
 
 ```
 python3 scripts/expected_limits.py output/datacards/datacards.json -o output/limits \
-  [--step 25 | --masses 200 250 300] [--jobs N]
+  (--step 25 | --masses 200 250 300) [--jobs N]
 ```
+
+One of `--step` (`LIMIT_STEP` of `run_all.sh`) and `--masses` is required.
 
 For every mass of the grid (every `--step` GeV over the signal mass range of the workspace, the
 highest mass always included; masses between the signal mass points use the interpolated signal
@@ -253,11 +264,13 @@ and the script (and `run_all.sh`) exits with an error after writing its outputs.
 
 ```
 python3 scripts/bias_test.py output/datacards/datacards.json -o output/bias \
-  [--masses 200 300 400 500] [--mu 0 0.5 1 5] [--ntoys 300] [--pull-toys 25 --pull-mu 1]
+  --mu 1 --ntoys 100 --toys-per-job 10 --generate default --fits envelope fixed --seed 2000 \
+  [--masses 200 300 400 500] [--pull-toys 25 --pull-mu 1]
 ```
 
-The defaults (μ = 1, 100 toys per point in jobs of 10 toys, seed 2000) are those of the short
-bias test run by `studies/run_case.sh`; the options above give a longer study.
+These are the settings of the short bias test of `studies/run_case.sh` (its `BIAS_*` defaults;
+the script requires them, see [docs/REPRODUCE.md](docs/REPRODUCE.md), step 8). A longer study
+uses e.g. `--mu 0 0.5 1 5 --ntoys 300 --generate default alt1 alt2`.
 
 For every signal mass and injected signal strength μ (× σ = 1 nb), Combine generates binned toys
 from the combined workspace (background: the default function of every category, with the
@@ -319,9 +332,12 @@ default 150-600 GeV, as in `run_all.sh`).
 * **Unit tests** (`tests/test_*.py`) check the building blocks against exact answers: category
   selection, fit-range windows and rebinning, splines and their RooFit formulas, the background
   functions (formulas, decorrelated basis, starting values), the goodness-of-fit and F-test
-  helpers, the Crystal Ball definition, and fits of Asimov histograms (contents equal to the
-  expectation), which must return the generating parameters. One of them guards against the
-  bias of bin-centre evaluation for wide bins.
+  helpers (F-test p-values against the closed form), the acceptance of a background fit (status
+  0, covQual 3, no parameter at a limit, p above the threshold), the Crystal Ball definition,
+  the pull sub-pad of the fit plots, the bias threshold (a warning above 0.5 σ) and the
+  expected counts of the bias-test r plots, and fits of Asimov histograms (contents equal to
+  the expectation), which must return the generating parameters. One of them guards against
+  the bias of bin-centre evaluation for wide bins.
 * **Closure test** (`tests/test_closure.py`): `tests/synthetic.py` generates inputs in the real
   format from known functions (dijet background, Crystal Ball signal at 200-500 GeV, and an
   extra 350 GeV sample kept out of the fits), with settings that differ on purpose from the
@@ -329,7 +345,9 @@ default 150-600 GeV, as in `run_all.sh`).
   configured fit range, and every step is compared with the truth: input normalisation and
   category selection, the fit range (must stay as configured), the fit of the generating
   background function, the signal fits (likelihood ratio against the truth), the interpolated
-  signal model at 350 GeV, the workspace content, one plot per fit, and the Combine steps
+  signal model at 350 GeV, the workspace content (the spline models against an independent
+  spline through the fitted points where each parameter floated), one plot per fit, and the
+  Combine steps
   (below). A modified input with empty bins at the lower edge must be refused by
   `fit_background.py`.
 * **Combine tests** (also in `tests/test_closure.py`): the datacards of step 6; a Combine fit
@@ -338,7 +356,8 @@ default 150-600 GeV, as in `run_all.sh`).
   normalisation of the background pdfs: with the old normalisation it was off by 1.2σ); `-m`
   sets the mass; the shape check of `make_datacards.py` catches a modified parameter; the
   expected limits of step 7 exist at every mass of the grid, with ordered quantiles, the median
-  agrees with 1.96 σ_r (asymptotic CLs, σ_r from a `--robustFit` Asimov fit, within −15%/+20%),
+  agrees with 1.96 σ_r (asymptotic CLs, σ_r from a `--robustFit` Asimov fit, within −15%/+30%:
+  the envelope makes the limit wider than 1.96 σ_r),
   and a failing Combine job is reported; `studies/run_case.sh` skips finished parts, runs the
   short bias test, and refuses another configuration in the same directory;
   `bias_test.py` runs end to end (two generators, several jobs: every fit counted in the
@@ -359,8 +378,12 @@ default 150-600 GeV, as in `run_all.sh`).
   measured in a separate file run through `run_all.sh` with `TURNON_DATA`: the efficiency fits
   agree with the truth, the fit range stays as configured, the generating function × turn-on
   reproduces the true spectrum, the nuisances reach the workspace, the datacards and the
-  combined workspace, and a short bias test returns the injected signal strength
-  (`--pull-toys` is refused).
+  combined workspace, and a short bias test runs with them: its Asimov fit returns the injected
+  signal strength (within 0.1 σ_r) and the mean of its 4 toys is compatible with it (within 3 σ_r, a check for gross failures only);
+  `--pull-toys` is refused. A failed efficiency fit (a falling efficiency, too few
+  filled bins; an efficiency at its maximum is not acceptable either) makes `fit_turnon.py` exit with an error after writing its outputs, and
+  `fit_background.py` refuses a failed turn-on fit or a turn-on range that starts above the
+  lower edge.
 * **Manual instructions** (`tests/test_drivers.py`): the commands of
   [docs/REPRODUCE.md](docs/REPRODUCE.md) call the same scripts with the same options as
   `run_all.sh` and `studies/run_case.sh`, and every setting of `run_all.sh` is described there.

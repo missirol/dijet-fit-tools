@@ -3,7 +3,7 @@
 
 Input : one ROOT file per signal mass point (mass parsed from '_M<mass>_' or '_M_<mass>_' in
         the file name, which must contain only one such mass) and one data file.
-Output: a ROOT file with, for every category CAT (rapidity-separation slice),
+Output: a ROOT file with, for every category CAT,
             CAT/data_obs          data, copied unchanged
             CAT/ZprimeQQ_<MASS>   signal, scaled by  lumi / N_processed
         where N_processed is the integral of the histogram 'eventsProcessed' of the same
@@ -25,8 +25,8 @@ with TAG removed is that name (numerator: the events passing the filter) are cop
 for the efficiency fit (fit_turnon.py; see dijetfit/turnon.py).
 
 Usage:
-    prepare_inputs.py --data DATA.root --signal SIGNAL_M200_*.root ... \
-        --categories 'REGEX' ['REGEX' ...] [--exclude 'REGEX' ...] \
+    prepare_inputs.py --data DATA.root --signal SIGNAL_M200_*.root ... --lumi LUMI --signal-label LABEL \
+        --categories 'REGEX' ['REGEX' ...] --exclude ['REGEX' ...] \
         [--turnon-data FILE --turnon-tag TAG] -o inputs.root
 """
 import argparse
@@ -36,7 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dijetfit import turnon as T  # noqa: E402
-from dijetfit.common import (DATA_NAME, SIGNAL_LABEL, mass_from_filename, select_categories,  # noqa: E402
+from dijetfit.common import (DATA_NAME, mass_from_filename, select_categories,  # noqa: E402
                              setup_root, signal_hist_name)
 
 
@@ -60,18 +60,20 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", required=True, help="data ROOT file")
     ap.add_argument("--signal", nargs="+", required=True, help="signal ROOT files (one per mass)")
-    ap.add_argument("--signal-label", default=SIGNAL_LABEL,
-                    help=f"description of the signal in plots, e.g. 'RS graviton' (default: '{SIGNAL_LABEL}')")
-    ap.add_argument("--lumi", type=float, default=680000.0,
-                    help="integrated luminosity in nb^-1 (default: 680000)")
+    # settings of an analysis case: no defaults here, they are set in run_all.sh only
+    ap.add_argument("--signal-label", required=True,
+                    help="description of the signal in plots, e.g. 'RS graviton' (SIGNAL_LABEL)")
+    ap.add_argument("--lumi", type=float, required=True,
+                    help="integrated luminosity in nb^-1 (LUMI)")
     ap.add_argument("--nevents-hist", default="eventsProcessed",
                     help="histogram with the number of processed signal events "
                          "(default: eventsProcessed)")
     ap.add_argument("--categories", nargs="+", required=True, metavar="REGEX",
                     help="regular expressions selecting the category histograms (whole-name "
                          "match); the first capture group, if any, is the category name")
-    ap.add_argument("--exclude", nargs="*", default=[], metavar="REGEX",
-                    help="regular expressions of histogram names to leave out")
+    ap.add_argument("--exclude", nargs="*", required=True, metavar="REGEX",
+                    help="regular expressions of histogram names to leave out (EXCLUDE; required, "
+                         "may be empty: '--exclude' alone excludes nothing)")
     ap.add_argument("--turnon-data", metavar="FILE",
                     help="ROOT file with the trigger-efficiency histograms (denominator: the "
                          "category histogram name; numerator: the name with --turnon-tag)")

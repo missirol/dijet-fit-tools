@@ -244,9 +244,9 @@ def main():
             models[k] = interp.build(choice[k], [masses[i] for i in use], [vals[i] for i in use],
                                      [errs[i] for i in use])
             used = [masses[i] for i in use]
-            if used[0] > masses[0] or used[-1] < masses[-1]:
-                # determined only at some masses: constant beyond them, no extrapolation
-                models[k]["hold_outside"] = [used[0], used[-1]]
+            # constant beyond the outermost points used, no extrapolation (MH is also limited to
+            # the mass range of the workspace)
+            models[k]["hold_outside"] = [used[0], used[-1]]
             models[k].update(points=dict(masses=masses, values=vals, errors=errs, fixed=fixed,
                                          used_for_interpolation=[masses[i] for i in use]),
                              clamp=list(CLAMP[k]))

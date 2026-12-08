@@ -47,7 +47,7 @@ def test_category_study_runs_on_synthetic_histograms(ROOT, tmp_path):
     out = tmp_path / "out"
     p = subprocess.run([sys.executable, str(REPO / "studies" / "category_optimisation" / "optimise_categories.py"),
                         "--data", tmp_path / "data.root", "--signal", tmp_path / "sig_M200_x.root",
-                        tmp_path / "sig_M400_x.root", "--hist", "dydphi", "--ranked", "1", "3", "5",
+                        tmp_path / "sig_M400_x.root", "--hist", "dydphi", "--lumi", "680000", "--ranked", "1", "3", "5",
                         "--slice-hists", r"mjj_dY(?P<lo>\d+p\d+)to(?P<hi>\d+p\d+)", "-o", out,
                         "--formats", "png"], capture_output=True, text=True)
     assert p.returncode == 0, p.stderr[-3000:]

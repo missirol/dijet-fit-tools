@@ -95,7 +95,6 @@ FAMILY_FORMULAS = {
     "polypow": "(1 + p1 x [+ p2 x^2 [+ p3 x^3]])^(-p_last)",
     "polyext": "(1-x)^p1 (1 + p4 x [+ p5 x^2]) x^-(p2 + p3 ln x)",
 }
-ORDERS = (3, 4, 5, 6)  # all orders used by any family (number of parameters incl. normalisation)
 
 
 def function_names(families=None, orders=None):

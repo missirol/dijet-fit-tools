@@ -19,8 +19,12 @@ def test_spline_interpolates_and_is_natural():
         d2 = (interp.evaluate(sp, xa) - 2 * interp.evaluate(sp, xb) + interp.evaluate(sp, xc)) / h ** 2
         assert abs(d2) < 1e-3
     # continuity of value and slope at the inner knots
+    d = 1e-4
     for k in XS[1:-1]:
         assert interp.evaluate(sp, k - 1e-7) == pytest.approx(interp.evaluate(sp, k + 1e-7), abs=1e-5)
+        left = (interp.evaluate(sp, k) - interp.evaluate(sp, k - d)) / d
+        right = (interp.evaluate(sp, k + d) - interp.evaluate(sp, k)) / d
+        assert left == pytest.approx(right, abs=1e-5 + 1e-3 * abs(left))
 
 
 def test_spline_of_linear_data_is_linear_also_outside():

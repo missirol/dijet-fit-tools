@@ -1,12 +1,11 @@
 """Unit tests of the workflow drivers and of failure handling in the scripts (no fits)."""
-import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from conftest import run_all_config
 from dijetfit import combine as C
 
 REPO = Path(__file__).resolve().parents[1]
@@ -14,15 +13,7 @@ RUN_ALL = REPO / "run_all.sh"
 
 
 def print_config(**env):
-    clean = {k: v for k, v in os.environ.items()
-             if k not in ("LUMI", "SIGNAL_LABEL", "XMIN", "XMAX", "SCAN_MAX", "SCAN_STEP", "MIN_DISTANCE",
-                          "REBIN_FACTORS", "SCAN_MAX_UNBINNED", "CATEGORIES", "EXCLUDE",
-                          "LIMIT_STEP", "FORMATS", "TURNON_DATA", "TURNON_TAG", "TURNON_XMIN",
-                          "TURNON_XMAX")}
-    p = subprocess.run([str(RUN_ALL), "--print-config"], env=dict(clean, **env),
-                       capture_output=True, text=True)
-    assert p.returncode == 0, p.stderr
-    return dict(line.split("=", 1) for line in p.stdout.splitlines())
+    return run_all_config(**env)
 
 
 def defaults_in_header():
@@ -44,6 +35,10 @@ def test_run_all_prints_its_configuration():
         assert v in documented, v
         assert float(cfg[v]) == float(documented[v]), (v, cfg[v], documented[v])
     assert cfg["MIN_DISTANCE"] == "10" and cfg["SCAN_MAX_UNBINNED"] == "190"
+    # the defaults agreed with the user (docs/ANALYSIS_CONVENTIONS.md)
+    agreed = dict(XMIN=150, XMAX=600, SCAN_STEP=5, SCAN_MAX=200, LUMI=680000,
+                  TURNON_XMIN=130, TURNON_XMAX=500)
+    assert {v: float(cfg[v]) for v in agreed} == {v: float(x) for v, x in agreed.items()}
     assert cfg["SIGNAL_LABEL"] == "signal"
     assert cfg["TURNON_DATA"] == "" and cfg["TURNON_TAG"] == "PassFilterDijetEt30"  # no turn-on by default
     assert print_config(SIGNAL_LABEL="RS graviton")["SIGNAL_LABEL"] == "RS graviton"
@@ -61,6 +56,46 @@ def test_run_all_passes_its_settings_and_logs_stderr():
                      ("--signal-label", "SIGNAL_LABEL"), ("--scan-step", "SCAN_STEP"), ("--min-distance", "MIN_DISTANCE"),
                      ("--scan-max", "SCAN_MAX"), ("--step", "LIMIT_STEP"), ("--lumi", "LUMI")):
         assert f'{opt} "${var}"' in text, opt
+
+
+# options that carry a setting of an analysis case (run_all.sh, studies/run_case.sh): the scripts
+# have no default for them, so that the defaults are defined in one place only
+CASE_OPTIONS = {
+    "scripts/prepare_inputs.py": ("--lumi", "--signal-label", "--categories", "--exclude", "--turnon-tag"),
+    "scripts/fit_turnon.py": ("--xmin", "--xmax"),
+    "scripts/fit_background.py": ("--xmin", "--xmax", "--scan-max", "--scan-step", "--scan-max-unbinned"),
+    "scripts/fit_signal.py": ("--min-distance",),
+    "scripts/expected_limits.py": ("--step",),
+    "scripts/bias_test.py": ("--mu", "--ntoys", "--toys-per-job", "--generate", "--seed"),
+    "studies/category_optimisation/optimise_categories.py": ("--lumi",),
+}
+
+
+def add_argument_calls(text):
+    """{option: source of its add_argument(...) call} of a script."""
+    calls = {}
+    for m in re.finditer(r"\.add_argument\(", text):
+        depth, i = 1, m.end()
+        while depth:
+            depth += {"(": 1, ")": -1}.get(text[i], 0)
+            i += 1
+        call = text[m.start():i]
+        for opt in re.findall(r'"(--[\w-]+)"', call.split("=", 1)[0]):  # the names, before the keywords
+            calls[opt] = call
+    return calls
+
+
+def test_scripts_have_no_defaults_for_the_case_settings():
+    """The settings of an analysis case have their defaults only in run_all.sh and
+    studies/run_case.sh: the scripts require them (or, for options that are only needed in some
+    modes, check them), without a default of their own."""
+    for script, opts in CASE_OPTIONS.items():
+        calls = add_argument_calls((REPO / script).read_text())
+        for opt in opts:
+            assert opt in calls, (script, opt)
+            assert "default=" not in calls[opt], (script, opt, calls[opt])
+    # the check itself finds defaults
+    assert "default=" in add_argument_calls((REPO / "scripts/fit_signal.py").read_text())["--weights"]
 
 
 def test_datacard_takes_the_background_pdf_from_its_process_name():

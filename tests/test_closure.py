@@ -23,8 +23,9 @@ import numpy as np
 import pytest
 
 import synthetic as syn
-from conftest import REPO
+from conftest import REPO, run_all_config
 from dijetfit import background as B
+from dijetfit import interp
 from dijetfit import combine as C
 from dijetfit.histtools import window_hist
 
@@ -52,9 +53,36 @@ def cat_name(cat):
     return syn.CATEGORY_PREFIX + cat
 
 
-def expected_masses(fit_range, min_distance=10.0):
-    """Signal masses the workflow should use: those at least min_distance inside both edges of
-    the fit range (fit_signal.py --min-distance default)."""
+DEFAULTS = run_all_config()  # the defaults of run_all.sh, for the scripts called directly
+
+
+def natural_spline(xs, ys, x):
+    """Natural cubic spline through (xs, ys) at x in [xs[0], xs[-1]], written independently of
+    dijetfit.interp: second derivatives from the tridiagonal system, zero at both ends."""
+    n = len(xs)
+    h = np.diff(xs)
+    M = np.zeros(n)
+    if n > 2:
+        A = np.zeros((n - 2, n - 2))
+        r = np.zeros(n - 2)
+        for i in range(1, n - 1):
+            A[i - 1, i - 1] = 2 * (h[i - 1] + h[i])
+            if i > 1:
+                A[i - 1, i - 2] = h[i - 1]
+            if i < n - 2:
+                A[i - 1, i] = h[i]
+            r[i - 1] = 6 * ((ys[i + 1] - ys[i]) / h[i] - (ys[i] - ys[i - 1]) / h[i - 1])
+        M[1:-1] = np.linalg.solve(A, r)
+    i = min(int(np.searchsorted(xs, x, side="right")) - 1, n - 2)
+    t0, t1 = xs[i + 1] - x, x - xs[i]
+    return (M[i] * t0 ** 3 / (6 * h[i]) + M[i + 1] * t1 ** 3 / (6 * h[i])
+            + (ys[i] / h[i] - M[i] * h[i] / 6) * t0 + (ys[i + 1] / h[i] - M[i + 1] * h[i] / 6) * t1)
+
+
+def expected_masses(fit_range, min_distance=None):
+    """Signal masses the workflow should use: those at least min_distance (default: MIN_DISTANCE
+    of run_all.sh) inside both edges of the fit range."""
+    min_distance = float(DEFAULTS["MIN_DISTANCE"]) if min_distance is None else min_distance
     xmin, xmax = fit_range
     return [m for m in syn.FIT_MASSES if xmin + min_distance <= m <= xmax - min_distance]
 
@@ -128,9 +156,16 @@ def test_background_closure(ROOT, run):
         bad = {n: (f["status"], f["n_errors"], f["messages"][:2]) for n, f in cb["fits"].items()
                if B.is_loglinear(n) and not (f["n_errors"] == 0 and f["status"] == 0)}
         assert not bad, (cat, bad)
+        # the acceptance rules, spelled out here (not with the package's own check): status 0,
+        # covQual 3, no parameter at a limit, p > the threshold of the run
+        thr = run["bkg"]["pvalue_threshold"]
         for n, f in cb["fits"].items():
-            if not B.fit_quality_ok(f):
+            good = (f["status"] == 0 and f["cov_qual"] == 3 and not f["params_at_limit"]
+                    and f["pvalue"] is not None and f["pvalue"] > thr)
+            if not good:
                 assert f["verdict"].startswith("fail") and n not in cb["passing"], (cat, n, f["verdict"])
+            if n in cb["passing"]:
+                assert good, (cat, n)
         assert cb["passing"], cat
         gen = cb["fits"]["dijet4"]
         assert not gen["verdict"].startswith("fail"), (cat, gen["verdict"])
@@ -252,12 +287,24 @@ def test_workspace_content(run, workspace):
     assert nl, "no non-linear background function in any RooMultiPdf of the synthetic inputs"
     for c, f in nl:
         assert w.pdf(f"bkg_{c}_{f}") and w.obj(f"{f}_c0_{c}"), (c, f)
-    # each parameter is interpolated through the masses where it was floating (if >= 2)
+    # each parameter is interpolated through the masses where it was floating in the signal fit
+    # (if >= 2, else through all), and held constant beyond them: checked against the signal
+    # fits and a natural cubic spline computed here, not against the record of the step
     for c, cd in run["param"]["categories"].items():
+        fits = run["sig"]["categories"][c]["fits"]
         for k, md in cd["models"].items():
-            pts = md["points"]
-            floating = [m for m, f in zip(pts["masses"], pts["fixed"]) if not f]
-            assert pts["used_for_interpolation"] == (floating if len(floating) >= 2 else pts["masses"]), (c, k)
+            ms = cd["masses"]
+            vals = [fits[str(m)]["params"][k]["value"] for m in ms]
+            floating = [i for i, m in enumerate(ms) if not fits[str(m)]["params"][k].get("constant")]
+            use = floating if len(floating) >= 2 else list(range(len(ms)))
+            assert md["points"]["used_for_interpolation"] == [ms[i] for i in use], (c, k)
+            if md["kind"] != "spline":
+                continue
+            xs, ys = [float(ms[i]) for i in use], [vals[i] for i in use]
+            probe = sorted(set(np.linspace(ms[0] - 20, ms[-1] + 20, 61)) | set(map(float, ms)))
+            want = [natural_spline(xs, ys, min(max(x, xs[0]), xs[-1])) for x in probe]
+            got = [interp.evaluate(md, x) for x in probe]
+            assert got == pytest.approx(want, rel=1e-9, abs=1e-9), (c, k)
     checks = run["ws"]["checks"]
     assert checks["max_rel_diff_signal_workspace_vs_parametrisation"] < 1e-9
     assert checks["max_abs_diff_bkg_chi2"] < 1e-6
@@ -524,8 +571,8 @@ def test_bias_test_script(run):
     p = subprocess.run([sys.executable, str(REPO / "scripts" / "bias_test.py"),
                         run["out"] / "datacards" / "datacards.json", "-o", out, "--masses",
                         str(masses[-1]), "--mu", f"{mu:g}", "--ntoys", "10", "--toys-per-job", "4",
-                        "--generate", "default", gen2, "--pull-toys", "6", "--jobs", "3",
-                        "--formats", "png"],
+                        "--generate", "default", gen2, "--pull-toys", "6", "--jobs", "3", "--seed", "2000",
+                        "--bias-threshold", "0", "--formats", "png"],
                        capture_output=True, text=True)
     (run["base"] / "bias_test.log").write_text(p.stdout + p.stderr)
     assert p.returncode == 0, p.stderr[-3000:]
@@ -552,8 +599,11 @@ def test_bias_test_script(run):
     assert len(seeds) == 6 and len(set(seeds)) == 6
     assert (out / "plots" / "bias_summary_default.png").exists()
     # points above the bias threshold: flagged, listed and warned about, but not a failure
+    # (threshold 0 here, so that every point has a warning and that path is always exercised)
     thr = res["bias_threshold"]
+    assert thr == 0.0
     above = {(f["generate"], f["fit"]) for f in res["points_above_threshold"]}
+    assert len(above) == 4, above  # 2 generators x (envelope, fixed)
     for point in res["points"]:
         for mode in ("envelope", "fixed"):
             s = point["summary"][mode]
@@ -582,6 +632,7 @@ def test_bias_test_survives_a_failing_job_and_resumes(run, tmp_path, monkeypatch
     monkeypatch.setattr(sys, "argv", ["bias_test.py", str(run["out"] / "datacards" / "datacards.json"),
                                       "-o", str(tmp_path), "--masses", str(masses[-1]), "--mu", "0",
                                       "--ntoys", "6", "--toys-per-job", "3", "--fits", "fixed",
+                                      "--generate", "default", "--seed", "2000",
                                       "--jobs", "2", "--formats", "png"])
     with pytest.raises(SystemExit, match="bias test is incomplete"):
         BT.main()
@@ -647,7 +698,7 @@ def test_bias_test_asimov_fit_retries_a_narrower_range(run, tmp_path, monkeypatc
     monkeypatch.setattr(sys, "argv", ["bias_test.py", str(run["out"] / "datacards" / "datacards.json"),
                                       "-o", str(tmp_path), "--masses", str(m), "--mu", "1",
                                       "--ntoys", "2", "--toys-per-job", "2", "--fits", "fixed",
-                                      "--jobs", "1", "--formats", "png"])
+                                      "--generate", "default", "--seed", "2000", "--jobs", "1", "--formats", "png"])
     BT.main()
     res = json.loads((tmp_path / "bias_results.json").read_text())
     a = res["asimov"][str(m)]
@@ -676,7 +727,7 @@ def test_bias_test_survives_a_failed_asimov_fit(run, tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["bias_test.py", str(run["out"] / "datacards" / "datacards.json"),
                                       "-o", str(tmp_path), "--masses", str(first), str(last), "--mu", "0",
                                       "--ntoys", "2", "--toys-per-job", "2", "--fits", "fixed",
-                                      "--seed", "500", "--jobs", "1", "--formats", "png"])
+                                      "--generate", "default", "--seed", "500", "--jobs", "1", "--formats", "png"])
     with pytest.raises(SystemExit, match="bias test is incomplete"):
         BT.main()
     res = json.loads((tmp_path / "bias_results.json").read_text())
@@ -695,7 +746,8 @@ def test_bias_test_refuses_duplicate_values(run, tmp_path, monkeypatch):
     sys.path.insert(0, str(REPO / "scripts"))
     import bias_test as BT
     monkeypatch.setattr(sys, "argv", ["bias_test.py", str(run["out"] / "datacards" / "datacards.json"),
-                                      "-o", str(tmp_path), "--mu", "1", "1.0"])
+                                      "-o", str(tmp_path), "--mu", "1", "1.0", "--ntoys", "2",
+                                      "--toys-per-job", "2", "--generate", "default", "--seed", "2000"])
     with pytest.raises(SystemExit, match="duplicate values in --mu"):
         BT.main()
 
@@ -767,8 +819,8 @@ def test_make_datacards_detects_a_shape_mismatch(ROOT, run):
 # ---- fit-range scan ------------------------------------------------------------------------------
 def test_fit_range_scan_cuts_a_turnon(ROOT, fit_range, tmp_path_factory):
     """A background with a turn-on centred just above the configured lower edge: the fits fail
-    there, and fit_background.py --scan must raise the lower edge, in steps of 5 GeV and without
-    rebinning, to a point where the dijet functions pass again."""
+    there, and fit_background.py --scan must raise the lower edge, in steps of SCAN_STEP and
+    without rebinning, to a point where the dijet functions pass again."""
     xmin, xmax = fit_range
     base = tmp_path_factory.mktemp("scan")
     turnon = (xmin + 2.0, 4.0)  # efficiency 0.38 at the configured lower edge
@@ -777,10 +829,13 @@ def test_fit_range_scan_cuts_a_turnon(ROOT, fit_range, tmp_path_factory):
     step = lambda *a: subprocess.run([sys.executable, *map(str, a)], capture_output=True, text=True)  # noqa: E731
     p1 = step(REPO / "scripts" / "prepare_inputs.py", "--data", truth["files"]["data"],
               "--signal", *truth["files"]["signal"], "--categories", cfg["CATEGORIES"],
-              "--exclude", cfg["EXCLUDE"], "-o", base / "inputs.root")
+              "--exclude", cfg["EXCLUDE"], "--lumi", cfg["LUMI"], "--signal-label", cfg["SIGNAL_LABEL"],
+              "-o", base / "inputs.root")
     assert p1.returncode == 0, p1.stderr[-2000:]
+    scan_step = float(DEFAULTS["SCAN_STEP"])
     p2 = step(REPO / "scripts" / "fit_background.py", base / "inputs.root", "-o", base / "background",
-              "--xmin", xmin, "--xmax", xmax, "--scan", "--scan-max", cfg["SCAN_MAX"], "--formats", "png")
+              "--xmin", xmin, "--xmax", xmax, "--scan", "--scan-max", cfg["SCAN_MAX"],
+              "--scan-step", scan_step, "--formats", "png")
     (base / "fit_background.log").write_text(p2.stdout + p2.stderr)
     assert p2.returncode == 0, p2.stdout[-2000:] + p2.stderr[-2000:]
     bkg = json.loads((base / "background" / "background_fits.json").read_text())
@@ -788,7 +843,7 @@ def test_fit_range_scan_cuts_a_turnon(ROOT, fit_range, tmp_path_factory):
     print(f"configured lower edge {xmin:g} GeV, turn-on centred at {turnon[0]:g} GeV: "
           f"scan selected {new_xmin:g} GeV")
     assert xmin < new_xmin <= xmin + 40.0
-    steps = (new_xmin - xmin) / 5.0
+    steps = (new_xmin - xmin) / scan_step
     assert steps == pytest.approx(round(steps), abs=1e-9)
     assert all(c["rebin"] == 1 and c["passing"] for c in bkg["categories"].values())
     # the scan log shows that the fits failed at the configured lower edge
@@ -874,8 +929,8 @@ def test_trigger_turnon_closure(ROOT, fit_range, tmp_path_factory):
     m = expected_masses(fit_range)[-1]
     p = subprocess.run([sys.executable, str(REPO / "scripts" / "bias_test.py"),
                         out / "datacards" / "datacards.json", "-o", base / "bias", "--masses", str(m),
-                        "--mu", "1", "--ntoys", "4", "--toys-per-job", "4", "--jobs", "1",
-                        "--formats", "png"], capture_output=True, text=True)
+                        "--mu", "1", "--ntoys", "4", "--toys-per-job", "4", "--generate", "default",
+                        "--seed", "2000", "--jobs", "1", "--formats", "png"], capture_output=True, text=True)
     (base / "bias_test.log").write_text(p.stdout + p.stderr)
     assert p.returncode == 0, p.stderr[-3000:]
     res = json.loads((base / "bias" / "bias_results.json").read_text())
@@ -883,10 +938,17 @@ def test_trigger_turnon_closure(ROOT, fit_range, tmp_path_factory):
     a = res["asimov"][str(m)]
     assert a["sigma"] > 0 and abs(a["r"] - 1.0) < 0.1 * a["sigma"], a
     for mode in ("envelope", "fixed"):
-        assert res["points"][0]["summary"][mode]["n"] == 4
+        s = res["points"][0]["summary"][mode]
+        # 4 toys: the mean of r has a spread of about sigma_r / 2, more with the envelope (the toy
+        # spread of r can be ~1.5 sigma_r; a mean 1.6 sigma_r from mu was seen in an unbiased
+        # setup). 3 sigma_r is about 4 standard errors: it catches gross failures (wrong sign
+        # or scale of the signal, r at a boundary), not a bias (the Asimov check above and the
+        # bias tests of the cases do that)
+        assert s["n"] == 4 and abs(s["mean"] - 1.0) < 3.0 * a["sigma"], (mode, s)
     p = subprocess.run([sys.executable, str(REPO / "scripts" / "bias_test.py"),
                         out / "datacards" / "datacards.json", "-o", base / "bias_pulls", "--masses", str(m),
-                        "--pull-toys", "2"], capture_output=True, text=True)
+                        "--mu", "1", "--ntoys", "2", "--toys-per-job", "2", "--generate", "default",
+                        "--seed", "2000", "--pull-toys", "2"], capture_output=True, text=True)
     assert p.returncode != 0 and "--pull-toys is not available with a trigger turn-on" in p.stderr
 
 
@@ -906,7 +968,8 @@ def test_weights_counts_option_agrees_with_sumw2(run, tmp_path):
     c = first_category()
     p = script("fit_signal.py", run["out"] / "inputs.root", "--background",
                run["out"] / "background" / "background_fits.json", "-o", tmp_path,
-               "--categories", c, "--weights", "counts", "--formats", "png")
+               "--categories", c, "--weights", "counts", "--min-distance", DEFAULTS["MIN_DISTANCE"],
+               "--formats", "png")
     assert p.returncode == 0, p.stderr[-2000:]
     counts = json.loads((tmp_path / "signal_fits.json").read_text())
     assert counts["weights"] == "counts"
@@ -995,7 +1058,8 @@ def test_signal_binning_must_match_data(ROOT, run, tmp_path):
     f.Close()
     cfg = syn.workflow_config(*run["fit_range"])
     p = script("prepare_inputs.py", "--data", run["truth"]["files"]["data"], "--signal", path,
-               "--categories", cfg["CATEGORIES"], "--exclude", cfg["EXCLUDE"], "-o", tmp_path / "in.root")
+               "--categories", cfg["CATEGORIES"], "--exclude", cfg["EXCLUDE"], "--lumi", cfg["LUMI"],
+               "--signal-label", cfg["SIGNAL_LABEL"], "-o", tmp_path / "in.root")
     assert p.returncode != 0 and "different binning" in p.stderr, p.stderr[-2000:]
 
 
@@ -1010,7 +1074,8 @@ def test_masses_near_the_upper_edge_are_dropped(run, tmp_path):
     (tmp_path / "bkg.json").write_text(json.dumps(bkg))
     c = first_category()
     p = script("fit_signal.py", run["out"] / "inputs.root", "--background", tmp_path / "bkg.json",
-               "-o", tmp_path / "sig", "--categories", c, "--formats", "png")
+               "-o", tmp_path / "sig", "--categories", c, "--min-distance", DEFAULTS["MIN_DISTANCE"],
+               "--formats", "png")
     assert p.returncode == 0, p.stderr[-2000:]
     out = json.loads((tmp_path / "sig" / "signal_fits.json").read_text())
     assert top in out["categories"][c]["dropped"] and top not in out["categories"][c]["masses"]
@@ -1022,14 +1087,14 @@ def test_fit_signal_stops_on_a_failed_fit(run, tmp_path, monkeypatch):
     sys.path.insert(0, str(REPO / "scripts"))
     import fit_signal as FS
     c = first_category()
-    masses = run["sig"]["categories"][c]["masses"] if "sig" in run else \
-        json.loads((run["out"] / "signal" / "signal_fits.json").read_text())["categories"][c]["masses"]
+    masses = run["sig"]["categories"][c]["masses"]
     bad = masses[0]
     real = FS.S.fit_ok
     monkeypatch.setattr(FS.S, "fit_ok", lambda fit: real(fit) and fit["mass"] != bad)
     monkeypatch.setattr(sys, "argv", ["fit_signal.py", str(run["out"] / "inputs.root"), "--background",
                                       str(run["out"] / "background" / "background_fits.json"),
-                                      "-o", str(tmp_path), "--categories", c, "--formats", "png"])
+                                      "-o", str(tmp_path), "--categories", c,
+                                      "--min-distance", DEFAULTS["MIN_DISTANCE"], "--formats", "png"])
     with pytest.raises(SystemExit, match="the analysis case fails"):
         FS.main()
     out = json.loads((tmp_path / "signal_fits.json").read_text())

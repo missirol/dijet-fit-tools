@@ -5,7 +5,8 @@
 # datacards, expected limits. The bias test (step 8, scripts/bias_test.py, CPU-intensive) is run
 # separately.
 #
-# This file holds the analysis configuration; the scripts themselves have no built-in fit range.
+# This file holds the analysis configuration: the defaults of the settings below are defined here
+# only. The scripts have no defaults for them (they require them on the command line).
 # Environment variables (optional):
 #   OUT       output directory                         (default: output)
 #   LUMI      integrated luminosity in nb^-1           (default: 680000)

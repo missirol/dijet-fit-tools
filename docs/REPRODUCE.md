@@ -18,7 +18,8 @@ setup/shell.sh                  # a shell with the environment active (or: sourc
 pytest -m "not closure and not slow"   # optional: unit tests (about 1 minute)
 ```
 
-All commands below are run from the repository directory, inside that environment.
+All commands below are run in bash (they use bash arrays; `setup/shell.sh` opens a bash shell)
+from the repository directory, inside that environment.
 
 ## 1. Inputs and settings
 
@@ -54,7 +55,7 @@ for k in f.GetListOfKeys():
 ```
 
 The settings of a case (defaults in the header of `run_all.sh`; `run_all.sh --print-config`
-prints them). `CATEGORIES` and `EXCLUDE` below are an example (an L1S CaloJet case binned in
+prints them, all but the output directory `OUT`). `CATEGORIES` and `EXCLUDE` below are an example (an L1S CaloJet case binned in
 ΔR′, the default of `run_all.sh` is the |Δy| slices); set them for the case at hand:
 
 ```bash
@@ -76,7 +77,9 @@ category name used in all outputs. Several expressions can be given (space-separ
 
 ## 2. Steps 1–7 (the workflow, `run_all.sh`)
 
-Every step reads the outputs of the previous ones. `run_all.sh` writes the output of each step to
+Every step reads the outputs of the previous ones. The options that carry a setting of the case
+are required by the scripts (they have no defaults of their own: the defaults are those of
+`run_all.sh` and `studies/run_case.sh`, as set above). `run_all.sh` writes the output of each step to
 `$OUT/<N>_<step>.log`; the same is done here with `tee`.
 
 **Step 1: inputs.** Selects the category histograms, normalises the signal to 1 nb (× `LUMI`,
@@ -183,10 +186,10 @@ python3 scripts/bias_test.py "$OUT/datacards/datacards.json" -o "$OUT/bias" \
   2>&1 | tee -a "$OUT/8_bias_test.log"
 ```
 
-The masses must be signal masses inside the mass range of the workspace (`mass_range`, and the
-`masses` of every category, in `datacards/datacards.json`; if the fit range drops 200 GeV, leave
-it out);
-without `--masses` every signal mass is tested. `--jobs` sets only the parallelism; the seeds
+The masses must be inside the mass range of the workspace (`mass_range` in
+`datacards/datacards.json`; if the fit range drops 200 GeV, leave it out). Use the signal mass
+points (the `masses` of every category there): masses between them are accepted, but the signal
+is then the interpolated model. Without `--masses` every signal mass point is tested. `--jobs` sets only the parallelism; the seeds
 depend on `--seed` and `--toys-per-job`, not on `--jobs`. Toys from the alternate functions
 (`--generate default alt1 alt2 ...`) or with pulls (`--pull-toys K`) multiply the run time and
 are run only when asked for; `--pull-toys` is not available with a trigger turn-on (Combine's
@@ -222,6 +225,6 @@ A case **fails** (see ANALYSIS_CONVENTIONS.md) if a category has no passing back
 at the highest allowed lower edge, if a turn-on fit or a signal fit fails; categories are never
 dropped. The failing step writes its outputs for inspection and stops. A failed turn-on fit
 stops at step 1b, before any background fit. Without a passing background function in some
-category, step 2 still writes `background/background_fits.json` (with the selected range of the
-scan, `SCAN_MAX`), so steps 3–4 can be run by hand (as above) to see the signal fits; steps 5–8
+category, step 2 still writes `background/background_fits.json` (with the last lower edge the
+scan tried, at most `SCAN_MAX`), so steps 3–4 can be run by hand (as above) to see the signal fits; steps 5–8
 need every category to pass.

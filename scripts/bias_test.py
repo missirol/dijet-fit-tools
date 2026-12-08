@@ -6,7 +6,9 @@ For every signal mass M and injected signal strength mu, Combine generates pseud
 make_datacards.py: background = the functions selected by the index (by default the default
 function of every category, with the parameters of the fit to data stored in the workspace),
 signal = mu x the signal model for sigma = 1 nb at M. The background parameters and yields are
-free and uncorrelated across the categories; r is common to all categories.
+free and uncorrelated across the categories; with a trigger turn-on, its nuisances are at their
+nominal values in the generation (--toysNoSystematics) and Gaussian-constrained in the fits;
+r is common to all categories.
 
 Every toy is fitted with signal + background, r floating:
   envelope  the background function is profiled (RooMultiPdf, discrete profiling, Combine's
@@ -319,6 +321,32 @@ def summarise(values, mu, rrange):
     return out
 
 
+def above_threshold(bias_over_sigma, threshold):
+    """|bias| / sigma above the threshold: a warning (not a failure); never for an undefined bias."""
+    return bool(np.isfinite(bias_over_sigma) and abs(bias_over_sigma) > threshold)
+
+
+def binned_gauss_fit(ROOT, name, xtitle, v, lo, hi, nb=32):
+    """Histogram of the values v in [lo, hi] (nb bins) and a binned Poisson maximum-likelihood
+    Gaussian fit. The fit evaluates the function at the bin centres, so the fitted function is in
+    toys per bin: the expected toys of a bin are its integral over the bin / the bin width.
+    Returns (histogram, TF1, expected toys per bin)."""
+    h = ROOT.TH1D(f"h_{name}", f";{xtitle};toys", nb, lo, hi)
+    h.SetDirectory(0)
+    for x in v:
+        h.Fill(x)
+    for i in range(1, nb + 1):
+        h.SetBinError(i, math.sqrt(h.GetBinContent(i)))
+    m, s = float(np.mean(v)), float(np.std(v, ddof=1)) or 1.0
+    f = ROOT.TF1(f"g_{name}", "gausn", lo, hi)
+    w = (hi - lo) / nb
+    f.SetParameters(len(v) * w, m, s)
+    h.Fit(f, "QLN0")  # Poisson likelihood
+    expected = [f.Integral(h.GetXaxis().GetBinLowEdge(i), h.GetXaxis().GetBinUpEdge(i)) / w
+                for i in range(1, nb + 1)]
+    return h, f, expected
+
+
 def gauss_plot(ROOT, path, values, title, xtitle, labels, formats, center=None, width=None):
     """Histogram of `values` with a binned maximum-likelihood Gaussian fit (pull sub-pad)."""
     v = np.asarray(values, dtype=float)
@@ -326,20 +354,9 @@ def gauss_plot(ROOT, path, values, title, xtitle, labels, formats, center=None, 
         return None
     m, s = float(v.mean()), float(v.std(ddof=1)) or 1.0
     lo, hi = (m - 4 * s, m + 4 * s) if center is None else (center - 4 * width, center + 4 * width)
-    nb = 32
-    h = ROOT.TH1D(f"h_{Path(path).name}", f";{xtitle};toys", nb, lo, hi)
-    h.SetDirectory(0)
-    for x in v:
-        h.Fill(x)
-    for i in range(1, nb + 1):
-        h.SetBinError(i, math.sqrt(h.GetBinContent(i)))
-    f = ROOT.TF1(f"g_{Path(path).name}", "gausn", lo, hi)
-    f.SetParameters(len(v) * (hi - lo) / nb, m, s)
-    h.Fit(f, "QLN0")  # Poisson likelihood
-    norm, mean, sigma = f.GetParameter(0), f.GetParameter(1), f.GetParameter(2)
-    w = (hi - lo) / nb
-    expected = [f.Integral(h.GetXaxis().GetBinLowEdge(i), h.GetXaxis().GetBinUpEdge(i)) / w * w
-                for i in range(1, nb + 1)]
+    h, f, expected = binned_gauss_fit(ROOT, Path(path).name, xtitle, v, lo, hi)
+    mean, sigma = f.GetParameter(1), f.GetParameter(2)
+    w = h.GetXaxis().GetBinWidth(1)
     xs = np.linspace(lo, hi, 400)
     curve = (xs.tolist(), [f.Eval(x) / w for x in xs])
     labels = labels + [f"Gaussian fit: mean {mean:.3g} #pm {f.GetParError(1):.2g}",
@@ -404,15 +421,16 @@ def main():
     ap.add_argument("-o", "--outdir", default="output/bias")
     ap.add_argument("--masses", nargs="+", type=int,
                     help="signal masses (default: the signal mass points of the workspace)")
-    # defaults: the short bias test of studies/run_case.sh
-    ap.add_argument("--mu", nargs="+", type=float, default=[1.0],
-                    help="injected signal strengths (x sigma = 1 nb; default: 1)")
-    ap.add_argument("--ntoys", type=int, default=100, help="toys per point (default: 100)")
-    ap.add_argument("--toys-per-job", type=int, default=10, help="toys per Combine job (default: 10)")
+    # settings of the bias test: no defaults here, they are set in studies/run_case.sh only
+    ap.add_argument("--mu", nargs="+", type=float, required=True,
+                    help="injected signal strengths (x sigma = 1 nb; BIAS_MU)")
+    ap.add_argument("--ntoys", type=int, required=True, help="toys per point (BIAS_NTOYS)")
+    ap.add_argument("--toys-per-job", type=int, required=True,
+                    help="toys per Combine job; the seeds depend on it (BIAS_TOYS_PER_JOB)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
                     help="Combine processes in parallel (default: number of CPUs)")
-    ap.add_argument("--generate", nargs="+", default=["default"],
-                    help="generating background functions: 'default', 'altK' (the K-th "
+    ap.add_argument("--generate", nargs="+", required=True,
+                    help="generating background functions (BIAS_GENERATE): 'default', 'altK' (the K-th "
                          "alternate of every category, its default if it has fewer) and/or "
                          "'family-NAME' (the highest order of family NAME in every category, "
                          "its default if the family is not in the envelope)")
@@ -422,7 +440,7 @@ def main():
                     help="toys per point also fitted with uncertainties (--robustFit; slow)")
     ap.add_argument("--pull-mu", nargs="*", type=float,
                     help="signal strengths for which the pulls are computed (default: all)")
-    ap.add_argument("--seed", type=int, default=2000, help="random seed of the first job (default: 2000)")
+    ap.add_argument("--seed", type=int, required=True, help="random seed of the first job (BIAS_SEED)")
     ap.add_argument("--bias-threshold", type=float, default=BIAS_THRESHOLD,
                     help="|bias| (in units of sigma) above which a point is reported with a warning "
                          f"and highlighted; not a failure (default: {BIAS_THRESHOLD})")
@@ -601,8 +619,7 @@ def main():
                     s["fraction_same_function"] = float(np.mean(same))
                     s["chosen_functions"] = chosen
                 # |bias| above the threshold (in units of the spread of r_fit): a warning only
-                s["above_threshold"] = bool(np.isfinite(s["bias_over_sigma"])
-                                            and abs(s["bias_over_sigma"]) > BIAS_THRESHOLD)
+                s["above_threshold"] = above_threshold(s["bias_over_sigma"], BIAS_THRESHOLD)
                 if s["above_threshold"]:
                     print(f"  WARNING (bias): {gen} M{m} mu {mu:g} {mode}: bias / sigma = "
                           f"{s['bias_over_sigma']:+.3f}, above the threshold {BIAS_THRESHOLD}", flush=True)

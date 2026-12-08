@@ -14,9 +14,14 @@ code, the tests and this file. How the workflow implements them is described in
   `run_all.sh` only (currently the 11 |Δy| slices `L1SCaloJet_Std_Mjj150dPhi1p0dY<A>to<B>`, without
   the inclusive slice). Other categorisations are run by overriding `CATEGORIES`/`EXCLUDE` (see
   `studies/cases/`).
-- Signal normalised to σ = 1 nb: × luminosity (nb⁻¹, default 680000) / integral of
+- Signal normalised to σ = 1 nb: × luminosity (nb⁻¹, default 680000 in `run_all.sh`) / integral of
   `eventsProcessed`.
 - Yields always refer to the fit range.
+- The settings of an analysis case (luminosity, signal label, fit range and its scan, minimal
+  distance of the signal masses from the edges, trigger turn-on, mass grid of the limits, and
+  the settings of the bias test) have their defaults in one place only: `run_all.sh` (steps 1–7)
+  and `studies/run_case.sh` (bias test). The scripts have no defaults for them and require them
+  on the command line, so that a value cannot differ silently between a script and the workflow.
 
 ## Fit range
 
@@ -57,7 +62,8 @@ the analysis sculpts the m_jj spectrum (so far: L1S CaloJets, filter on standard
 - The efficiency is fitted with the same function for every category of a case:
   plateau × ½(1 + erf((m − μ)/σ)), binomial maximum likelihood, in a configurable range
   (defaults in `run_all.sh`: 130–500 GeV, starting at or below the lower edge of the background
-  fit range; above its upper edge the turn-on is extrapolated, on its plateau). The erf is
+  fit range; above its upper edge the turn-on is extrapolated, on its plateau: a warning, not a
+  failure, if its shape there is more than 10⁻³ below the plateau). The erf is
   parametrised as Φ(a + b (m − m0)/scale) (Φ the normal cumulative distribution, m0 a reference
   mass, scale the half-width of the range): the same curve, but well-conditioned when only the
   tail of the turn-on is in the range (μ and σ, derived from a and b, are reported). A turn-on fit
@@ -72,6 +78,13 @@ the analysis sculpts the m_jj spectrum (so far: L1S CaloJets, filter on standard
   efficiency-fit uncertainties: two unit-Gaussian nuisances per category, along the eigenvectors
   of the covariance of (a, b) (plateau profiled; m0 is chosen where a and b are uncorrelated). Every category is
   independent: no correlation of the turn-on parameters across categories.
+- The signal model is **not** multiplied by the turn-on: the trigger selection is applied to the
+  simulated events, so the signal templates already include it. A data/MC correction for a
+  different trigger efficiency in simulation and data is neglected for now (none is applied to
+  the simulated events). The background, on the other hand, is measured in data after the
+  trigger decision, so its model is the turn-on times a smoothly falling spectrum.
+- Bias-test toys are generated with the turn-on nuisances at their nominal values (Combine
+  `--toysNoSystematics`); in the fits of the toys they float within their constraints.
 
 ## Signal model
 

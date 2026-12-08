@@ -1,12 +1,15 @@
 """Unit tests for the trigger turn-on (dijetfit/turnon.py) and its use in the background fits,
 the workspace formulas and the datacards."""
+import json
 import math
+import subprocess
+import sys
 
 import numpy as np
 import pytest
 
 import synthetic as syn
-from conftest import make_th1
+from conftest import REPO, make_th1
 from dijetfit import background as B
 from dijetfit import combine as C
 from dijetfit import turnon as T
@@ -157,6 +160,79 @@ def test_a_falling_efficiency_fails(ROOT):
     r = T.fit_efficiency(ROOT, make_th1(ROOT, "num_f", edges, num), make_th1(ROOT, "den_f", edges, den),
                          130.0, 500.0, "falling")
     assert not r["ok"] and "b" in r["params_at_limit"]
+
+
+def test_an_efficiency_at_its_maximum_fails(ROOT):
+    """An efficiency of 1 (plateau at its upper limit) is not an acceptable fit."""
+    edges = np.arange(130.0, 500.5, 1.0)
+    den = np.full(len(edges) - 1, 1.0e4)
+    r = T.fit_efficiency(ROOT, make_th1(ROOT, "num_one", edges, den), make_th1(ROOT, "den_one", edges, den),
+                         130.0, 500.0, "one")
+    assert not r["ok"] and "plateau" in r["params_at_limit"]
+
+
+def test_turnon_fit_ok_criteria():
+    """Each criterion of an acceptable turn-on fit on its own: status 0, covariance status 3, no
+    parameter at a limit (plateau inside its bounds, b > 0)."""
+    good = dict(status=0, cov_status=3, params_at_limit=[])
+    assert T.fit_ok(good)
+    assert not T.fit_ok(dict(good, status=1))
+    assert not T.fit_ok(dict(good, cov_status=2))
+    assert not T.fit_ok(dict(good, params_at_limit=["plateau"]))
+    assert not T.fit_ok(dict(good, params_at_limit=["b"]))
+    assert (T.PLATEAU_MIN, T.PLATEAU_MAX) == (1e-3, 1.0 - 1e-6)
+
+
+def _turnon_inputs(ROOT, path, cats, data):
+    """An inputs file as written by prepare_inputs.py --turnon-data: per category data_obs (data)
+    and the turn-on histograms; cats = {name: (numerator, denominator)}, all arrays on 1 GeV
+    bins 100-600."""
+    edges = np.arange(100.0, 600.5, 1.0)
+    f = ROOT.TFile(str(path), "RECREATE")
+    for c, (num, den) in cats.items():
+        d = f.mkdir(c)
+        d.cd()
+        for name, arr in (("data_obs", data), (T.HIST_NUM, num), (T.HIST_DEN, den)):
+            h = make_th1(ROOT, f"{name}_{c}", edges, arr)
+            h.SetName(name)
+            h.Write()
+    f.Close()
+
+
+def test_a_failed_turnon_fit_fails_the_case(ROOT, tmp_path):
+    """fit_turnon.py: a category whose fit fails (falling efficiency) or cannot be done (too few
+    filled bins) makes the script stop with an error (the analysis case fails), after writing the
+    outputs with the reason; fit_background.py refuses such a turn-on, and a turn-on fit range
+    that starts above the background fit range."""
+    rng = np.random.default_rng(11)
+    mc = np.arange(100.0, 600.0) + 0.5
+    den = rng.poisson(2.0e4 * np.exp(-(mc - 100.0) / 80.0)).astype(float)
+    good = rng.binomial(den.astype(int), syn.trigger_efficiency(mc, TRUE)).astype(float)
+    falling = np.round(den * np.clip(0.9 - 0.3 * (mc - 130.0) / 370.0, 0, 1))
+    sparse = np.where(mc < 133.0, den, 0.0)
+    _turnon_inputs(ROOT, tmp_path / "in.root", dict(good=(good, den), falling=(falling, den),
+                                                     sparse=(sparse * 0.5, sparse)), data=den)
+    cmd = [sys.executable, str(REPO / "scripts" / "fit_turnon.py"), str(tmp_path / "in.root"),
+           "-o", str(tmp_path / "turnon"), "--xmin", "130", "--xmax", "500", "--formats", "png"]
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    assert p.returncode != 0 and "the analysis case fails" in p.stderr, p.stderr[-2000:]
+    assert "falling" in p.stderr and "sparse" in p.stderr
+    out = json.loads((tmp_path / "turnon" / "turnon_fits.json").read_text())
+    cats = out["categories"]
+    assert cats["good"]["ok"] and not cats["falling"]["ok"] and not cats["sparse"]["ok"]
+    assert "fewer than 5 filled bins" in cats["sparse"]["error"]
+    assert "FAIL" in (tmp_path / "turnon" / "turnon_summary.md").read_text()
+    assert (tmp_path / "turnon" / "plots" / "turnon_good.png").exists()
+    bkg = [sys.executable, str(REPO / "scripts" / "fit_background.py"), str(tmp_path / "in.root"),
+           "-o", str(tmp_path / "bkg"), "--xmax", "500", "--functions", "dijet3", "--formats", "png"]
+    p = subprocess.run(bkg + ["--xmin", "150", "--turnon", str(tmp_path / "turnon" / "turnon_fits.json")],
+                       capture_output=True, text=True)
+    assert p.returncode != 0 and "no acceptable turn-on fit" in p.stderr, p.stderr[-2000:]
+    out["fit_range"] = [160.0, 500.0]  # starts above the background fit range
+    (tmp_path / "late.json").write_text(json.dumps(out))
+    p = subprocess.run(bkg + ["--xmin", "150", "--turnon", str(tmp_path / "late.json")],
+                       capture_output=True, text=True)
+    assert p.returncode != 0 and "starts above the lower edge" in p.stderr, p.stderr[-2000:]
 
 
 def test_efficiency_fit_range_must_be_on_bin_edges(ROOT):

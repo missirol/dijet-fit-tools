@@ -131,10 +131,10 @@ def main():
                          "'family-max': only the highest order of each family")
     ap.add_argument("--scan", action="store_true",
                     help="choose XMIN (and rebinning) automatically, starting from --xmin")
-    ap.add_argument("--scan-step", type=float, default=5.0, help="step of the scan [GeV] (default: 5)")
+    ap.add_argument("--scan-step", type=float, help="step of the scan (required with --scan) [GeV]")
     ap.add_argument("--scan-max-unbinned", type=float,
-                    help="with --rebin-factors: largest XMIN tried before rebinning [GeV] "
-                         "(default: --scan-max)")
+                    help="largest XMIN tried before rebinning [GeV] (required with --rebin-factors; "
+                         "without rebinning the scan goes up to --scan-max)")
     ap.add_argument("--scan-max", type=float, help="largest XMIN tried at all (required with --scan) [GeV]")
     ap.add_argument("--rebin-factors", type=int, nargs="*", default=[],
                     help="with --scan: rebin factors to try (default: none, i.e. no rebinning)")
@@ -150,8 +150,12 @@ def main():
         sys.exit(f"ERROR: empty fit range [{args.xmin:g}, {args.xmax:g}]")
     if args.scan and args.scan_max is None:
         sys.exit("ERROR: --scan needs --scan-max")
+    if args.scan and not (args.scan_step and args.scan_step > 0):
+        sys.exit("ERROR: --scan needs a positive --scan-step")
+    if args.rebin_factors and args.scan_max_unbinned is None:
+        sys.exit("ERROR: --rebin-factors needs --scan-max-unbinned")
     if args.scan and args.scan_max_unbinned is None:
-        args.scan_max_unbinned = args.scan_max
+        args.scan_max_unbinned = args.scan_max  # no rebinning: no stage before it
     if args.scan and args.rebin:
         sys.exit("ERROR: --rebin cannot be combined with --scan (the scan chooses the rebinning; "
                  "use --rebin-factors)")
@@ -192,18 +196,25 @@ def main():
         if lo_t > args.xmin + 1e-9:
             sys.exit(f"ERROR: the turn-on fit range [{lo_t:g}, {hi_t:g}] GeV starts above the lower "
                      f"edge of the background fit range ({args.xmin:g} GeV)")
-        if args.xmax > hi_t + 1e-9:
+        extrapolated = args.xmax > hi_t + 1e-9
+        if extrapolated:
             print(f"Note: the turn-on is extrapolated from its fit range [{lo_t:g}, {hi_t:g}] GeV up to "
-                  f"{args.xmax:g} GeV (it is on its plateau there if the fit is good)")
+                  f"{args.xmax:g} GeV; it must be on its plateau at {hi_t:g} GeV (checked below)")
         for c in cats:
             r = tj["categories"].get(c)
             if r is None or not r.get("ok"):
                 sys.exit(f"ERROR: no acceptable turn-on fit for {c} in {args.turnon}")
             turnon[c] = T.background_turnon(r)
+            off_plateau = 1.0 - float(T.shape(hi_t, **turnon[c]))
             turnon_info[c] = dict(function=tj["function"], fit_range=tj["fit_range"],
                                   m0=r["m0"], scale=r["scale"], params=r["params"],
                                   derived=r["derived"], cov_shape=r["cov_shape"],
-                                  nuisance_basis=r["nuisance_basis"], pvalue=r["pvalue"])
+                                  nuisance_basis=r["nuisance_basis"], pvalue=r["pvalue"],
+                                  off_plateau_at_fit_range_max=off_plateau)
+            if extrapolated and off_plateau > T.PLATEAU_TOLERANCE:
+                turnon_info[c]["warning"] = (f"not on its plateau at {hi_t:g} GeV (1 - eff/plateau = "
+                                             f"{off_plateau:.2g}), extrapolated up to {args.xmax:g} GeV")
+                print(f"WARNING: turn-on of {c} {turnon_info[c]['warning']}")
 
     outdir = Path(args.outdir)
     (outdir / "plots").mkdir(parents=True, exist_ok=True)
@@ -310,6 +321,8 @@ def main():
                      f["expected"], f["curve"], labels, logy=True, data_label="data_obs",
                      fit_label=f"{f['name']} fit" + (" #times turn-on" if turnon[c] else ""))
         default = next((f for f in fits if passing and f["name"] == passing[0]), None)
+        if turnon[c] is not None:  # the sculpting inside the selected fit range
+            turnon_info[c]["shape_at_xmin"] = float(T.shape(xmin, **turnon[c]))
         entry = dict(
             rebin=rebin[c], bin_edges=edges, binning=binning_label(edges),
             n_data=h.Integral(), passing=passing, default=default["name"] if default else None,
@@ -320,7 +333,9 @@ def main():
                f"RooMultiPdf: {', '.join(passing) or 'NONE'} (default: {default['name'] if default else '-'})"
                + ("" if turnon[c] is None else
                   f"  \nTurn-on (fixed): mu = {turnon_info[c]['derived']['mu']['value']:.2f} GeV, "
-                  f"sigma = {turnon_info[c]['derived']['sigma']['value']:.2f} GeV")
+                  f"sigma = {turnon_info[c]['derived']['sigma']['value']:.2f} GeV; eff/plateau "
+                  f"{turnon_info[c]['shape_at_xmin']:.4f} at the lower edge ({xmin:g} GeV)"
+                  + (f"; **warning: {turnon_info[c]['warning']}**" if "warning" in turnon_info[c] else ""))
                + "\n",
                "| function | status | covQual | chi2/ndf | p-value | F-test p vs next order | "
                "warn/err | verdict |", "|---|---|---|---|---|---|---|---|"]

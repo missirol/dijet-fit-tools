@@ -12,7 +12,7 @@ Run it inside the analysis environment, e.g. on the second input set of November
 python studies/category_optimisation/optimise_categories.py \
   --data DATA.root \
   --signal SIGNAL_M200_*.root SIGNAL_M300_*.root SIGNAL_M400_*.root SIGNAL_M500_*.root \
-  --hist L1SCaloJet_Std_Mjj150_J1J2_deltaRapAbs_deltaPhiAbs \
+  --hist L1SCaloJet_Std_Mjj150_J1J2_deltaRapAbs_deltaPhiAbs --lumi 680000 \
   --slice-hists 'L1SCaloJet_Std_Mjj150dPhi1p0dY(?P<lo>\d+p\d+)to(?P<hi>\d+p\d+)_J1J2_mass' \
   --exclude-slices 0p0to1p1 -o category_study
 ```

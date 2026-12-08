@@ -120,9 +120,9 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("datacards", help="datacards.json from make_datacards.py")
     ap.add_argument("-o", "--outdir", default="output/limits")
-    ap.add_argument("--step", type=int, default=25,
-                    help="spacing of the mass grid [GeV] (default: 25)")
-    ap.add_argument("--masses", nargs="+", type=int, help="masses (default: the grid of --step)")
+    grid = ap.add_mutually_exclusive_group(required=True)
+    grid.add_argument("--step", type=int, help="spacing of the mass grid [GeV] (LIMIT_STEP)")
+    grid.add_argument("--masses", nargs="+", type=int, help="masses (instead of the grid of --step)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
                     help="Combine processes in parallel (default: number of CPUs)")
     ap.add_argument("--formats", nargs="+", default=["png", "pdf"])

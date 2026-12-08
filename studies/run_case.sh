@@ -11,7 +11,8 @@
 # OUTDIR/case_config.txt; a rerun with a different configuration in the same OUTDIR, e.g. after a
 # code change, is refused (use another OUTDIR), so that old results are never reused silently.
 #
-# Settings (environment variables):
+# Settings (environment variables; the defaults of the bias-test settings are defined here only,
+# bias_test.py requires them):
 #   run_all.sh settings, passed on unchanged: CATEGORIES, EXCLUDE, XMIN, XMAX, SCAN_MAX, SCAN_STEP,
 #     MIN_DISTANCE, LUMI, SIGNAL_LABEL, LIMIT_STEP, FORMATS (default here: png), REBIN_FACTORS, SCAN_MAX_UNBINNED,
 #     TURNON_DATA, TURNON_TAG, TURNON_XMIN, TURNON_XMAX
@@ -43,6 +44,11 @@ for f in "$@"; do
   INPUTS+=("$(cd "$(dirname "$f")" && pwd)/$(basename "$f")")
 done
 
+if [ -n "${TURNON_DATA:-}" ]; then  # recorded and used with its absolute path, like the inputs
+  [ -f "$TURNON_DATA" ] || { echo "ERROR: no such file: TURNON_DATA=$TURNON_DATA" >&2; exit 1; }
+  TURNON_DATA="$(cd "$(dirname "$TURNON_DATA")" && pwd)/$(basename "$TURNON_DATA")"
+  export TURNON_DATA
+fi
 export FORMATS="${FORMATS:-png}"
 BIAS="${BIAS:-1}"
 BIAS_MASSES="${BIAS_MASSES:-}"
@@ -58,12 +64,14 @@ mkdir -p "$OUTDIR/.run_case"
 # the code version (commit, plus a checksum of uncommitted changes), the input files (path, size,
 # modification time), the settings of run_all.sh (with its defaults) and of the bias test
 code_version() {
-  local rev
+  local rev untracked
   rev=$(git -C "$HERE" rev-parse HEAD 2>/dev/null) || { echo "unknown (not a git checkout)"; return; }
-  if git -C "$HERE" diff --quiet HEAD -- 2>/dev/null; then
+  # untracked files (not git-ignored, e.g. a new module) count as changes too
+  untracked=$(git -C "$HERE" ls-files --others --exclude-standard -z | sort -z | xargs -0 -r sha1sum)
+  if git -C "$HERE" diff --quiet HEAD -- 2>/dev/null && [ -z "$untracked" ]; then
     echo "$rev"
   else
-    echo "$rev + uncommitted changes $(git -C "$HERE" diff HEAD -- | sha1sum | cut -c1-12)"
+    echo "$rev + uncommitted changes $({ git -C "$HERE" diff HEAD --; echo "$untracked"; } | sha1sum | cut -c1-12)"
   fi
 }
 config() {

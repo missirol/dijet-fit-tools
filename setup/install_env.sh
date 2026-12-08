@@ -12,8 +12,8 @@
 # PYTHONPATH, LD_LIBRARY_PATH, ...; see setup/_clean_env.sh); with a non-default PREFIX,
 # pass it to shell.sh, or set DIJET_ENV=PREFIX (activate.sh, envrun.sh).
 #
-# Combine is only needed for RooMultiPdf in the final workspace (build_workspace.py); without
-# it, use build_workspace.py --no-multipdf.
+# Combine provides RooMultiPdf for the workspace (step 5; without it, build_workspace.py
+# --no-multipdf) and text2workspace.py / combine for the datacards and statistical tests (steps 6-8).
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"  # works from any directory
 PREFIX="${1:-$REPO/env}"

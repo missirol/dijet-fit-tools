@@ -44,6 +44,9 @@ SHAPE_PARAMS = ("a", "b")         # the parameters of the turn-on in the backgro
 CONSTANTS = ("m0", "scale")       # constants of the turn-on in the background model
 # "plateau inside (0, 1)": a fitted plateau outside (PLATEAU_MIN, PLATEAU_MAX) is at a limit
 PLATEAU_MIN, PLATEAU_MAX = 1e-3, 1.0 - 1e-6
+# above the turn-on fit range the turn-on is extrapolated: a warning if its shape (eff / plateau)
+# at the upper edge of that range is further than this from 1 (not on its plateau yet)
+PLATEAU_TOLERANCE = 1e-3
 MAX_ITER = 200                    # Newton iterations
 EDM_TOLERANCE = 1e-9              # convergence: estimated distance to the maximum of ln L
 START_A = (-2.0, 0.0, 2.0)        # further starting points if the first one does not converge

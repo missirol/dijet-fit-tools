@@ -185,10 +185,10 @@ def test_baker_cousins():
     assert B.baker_cousins([1.0], [0.0]) == float("inf")
 
 
-def _fake(name, chi2, ok=True, p=0.5):
+def _fake(name, chi2, ok=True, p=0.5, cov_qual=3, params_at_limit=()):
     fam, n = B.parse_function(name)
     return dict(name=name, family=fam, npar=n, chi2=chi2, pvalue=p, status=0 if ok else 3,
-                cov_qual=3, params_at_limit=[])
+                cov_qual=cov_qual, params_at_limit=list(params_at_limit))
 
 
 def test_ftest():
@@ -197,6 +197,41 @@ def test_ftest():
     assert B.ftest(_fake("dijet4", 450.5), _fake("dijet5", 450.0), nb) > 0.4
     assert B.ftest(_fake("dijet4", 520.0), _fake("dijet5", 450.0), nb) < 1e-10
     assert B.ftest(_fake("dijet4", 450.0), _fake("dijet5", 451.0), nb) == 1.0  # worse: no gain
+
+
+def test_ftest_exact_values():
+    """The F-test p-value against the closed form for two extra parameters,
+    P(F > f) = (1 + 2 f / ndf)^(-ndf / 2), with F = (dchi2 / dp) / (chi2_hi / ndf_hi) and
+    ndf_hi = nbins - npar of the larger fit."""
+    nb = 120
+    lo, hi = _fake("dijet3", 150.0), _fake("dijet5", 130.0)
+    ndf = nb - 5
+    F = ((150.0 - 130.0) / 2) / (130.0 / ndf)
+    assert B.ftest(lo, hi, nb) == pytest.approx((1 + 2 * F / ndf) ** (-ndf / 2), rel=1e-9)
+    lo, hi = _fake("moddijet4", 400.0), _fake("moddijet6", 380.0)
+    ndf = 450 - 6
+    F = ((400.0 - 380.0) / 2) / (380.0 / ndf)
+    assert B.ftest(lo, hi, 450) == pytest.approx((1 + 2 * F / ndf) ** (-ndf / 2), rel=1e-9)
+
+
+def test_acceptance_needs_status_covqual_no_limit_and_p_above_threshold():
+    """Each criterion of an acceptable background fit on its own: status 0, covQual 3, no
+    parameter at a limit, p-value strictly above the threshold."""
+    good = _fake("dijet4", 450.0, p=0.3)
+    assert B.acceptable(good, 0.05)
+    assert not B.acceptable(_fake("dijet4", 450.0, p=0.3, ok=False), 0.05)
+    assert not B.acceptable(_fake("dijet4", 450.0, p=0.3, cov_qual=2), 0.05)
+    assert not B.acceptable(_fake("dijet4", 450.0, p=0.3, params_at_limit=["p1"]), 0.05)
+    assert not B.acceptable(_fake("dijet4", 450.0, p=0.05), 0.05)  # p > 5%, not >=
+    assert B.acceptable(_fake("dijet4", 450.0, p=0.0501), 0.05)
+    # in the selection: a better higher order with covQual 2 (or a parameter at a limit) ends
+    # the F-test sequence, and is not used
+    nb = 450
+    fits = [_fake("dijet3", 470, p=0.3), _fake("dijet4", 430, p=0.6, cov_qual=2),
+            _fake("moddijet3", 470, p=0.2), _fake("moddijet4", 430, p=0.6, params_at_limit=["p2"])]
+    v, default = B.select_functions(fits, nb, 0.05, 0.05, 4)
+    assert v["dijet4"] == "fail: covQual 2" and v["moddijet4"] == "fail: parameter at limit"
+    assert default == "dijet3" and v["moddijet3"] == "pass (alternate 1)"
 
 
 def test_selection_follows_standard_ftest_sequence():

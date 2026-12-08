@@ -11,8 +11,8 @@ S = signal yield for sigma = 1 nb (x --lumi / eventsProcessed), B = data yield, 
 the 2D bins of the category (S << B). The upper bound Z_max(M) has every 2D bin as its own
 category. The schemes compared (all with |dphi| > --dphi-min, as the current categories):
 
-  A  the current categories: |dy| slices of --current-width up to --current-dy-max
-  B  one category, |dy| < --current-dy-max
+  A  the current categories: |dy| slices of WIDTH up to DY_MAX (--current DY_MAX WIDTH)
+  B  one category, |dy| < DY_MAX
   C  |dy| slices with edges --wide-edges
   D  |dy| slices of 0.3 up to 2.1
   E  C, each split into back-to-back (pi - |dphi| < one bin of the histogram) and the rest
@@ -40,7 +40,7 @@ scheme over the current categories).
 Example (the study of November 2026, on the second input set):
   optimise_categories.py --data DATA.root \\
       --signal SIGNAL_M{200,300,400,500}_*.root \\
-      --hist L1SCaloJet_Std_Mjj150_J1J2_deltaRapAbs_deltaPhiAbs \\
+      --hist L1SCaloJet_Std_Mjj150_J1J2_deltaRapAbs_deltaPhiAbs --lumi 680000 \\
       --slice-hists 'L1SCaloJet_Std_Mjj150dPhi1p0dY(?P<lo>\\d+p\\d+)to(?P<hi>\\d+p\\d+)_J1J2_mass' \\
       --exclude-slices 0p0to1p1 -o category_study
 """
@@ -67,7 +67,8 @@ def read_2d(ROOT, path, name):
     xe = np.array([h.GetXaxis().GetBinLowEdge(i) for i in range(1, nx + 2)])
     ye = np.array([h.GetYaxis().GetBinLowEdge(j) for j in range(1, ny + 2)])
     ep = f.Get("eventsProcessed")
-    return a, xe, ye, (ep.Integral() if ep else None)
+    # number of processed events: with under- and overflow, as prepare_inputs.py
+    return a, xe, ye, (ep.Integral(0, ep.GetNbinsX() + 1) if ep else None)
 
 
 def zvals(lab, B, S, masses):
@@ -234,7 +235,7 @@ def main():
     ap.add_argument("--data", required=True, help="data ROOT file")
     ap.add_argument("--signal", nargs="+", required=True, help="signal ROOT files (mass from the file name)")
     ap.add_argument("--hist", required=True, help="2D histogram: x = |dy|, y = |dphi|")
-    ap.add_argument("--lumi", type=float, default=680000.0, help="nb^-1 (default: 680000)")
+    ap.add_argument("--lumi", type=float, required=True, help="nb^-1 (as LUMI of the case in run_all.sh)")
     ap.add_argument("--dphi-min", type=float, default=1.0, help="|dphi| cut of all schemes (default: 1.0)")
     ap.add_argument("--current", nargs=2, type=float, default=[1.1, 0.1], metavar=("DY_MAX", "WIDTH"),
                     help="current categories: |dy| slices of WIDTH up to DY_MAX (default: 1.1 0.1)")
@@ -258,11 +259,13 @@ def main():
     S0, sig_paths = {}, {}
     for f in args.signal:
         m = mass_from_filename(f)
+        if m is None:
+            sys.exit(f"ERROR: {f}: no signal mass (_M<mass>_ or _M_<mass>_) in the file name")
         a, xe2, ye2, ep = read_2d(ROOT, f, args.hist)
         if not (np.allclose(xe, xe2) and np.allclose(ye, ye2)):
             sys.exit(f"ERROR: {f}: binning of {args.hist} differs from the data")
-        if not ep:
-            sys.exit(f"ERROR: {f}: no eventsProcessed histogram")
+        if not ep or ep <= 0:
+            sys.exit(f"ERROR: {f}: no eventsProcessed histogram, or an empty one")
         S0[m], sig_paths[m] = a * args.lumi / ep, f
     masses = sorted(S0)
     xc, yc = 0.5 * (xe[:-1] + xe[1:]), 0.5 * (ye[:-1] + ye[1:])
