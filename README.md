@@ -202,7 +202,17 @@ determine (the tail lies outside the fit range, or n runs to its limit, i.e. the
 exponential) is fixed and recorded in `signal_fits.json`. A minimisation that has not
 converged (Minuit status ≠ 0, e.g. EDM just above the tolerance) is repeated from where it
 stopped, up to twice, before the next step (recorded as `retries` per stage); the fit passes
-only if it ends with status 0. The templates are weighted (MC counts
+only if it ends with status 0. The working ranges of the mean and σ come from estimates on the
+template (peak ± 3 σ_start, 0.2–3 σ_start, from the width at half maximum); for a broad, noisy
+template the estimate can be several times too small. If the mean or σ ends at a bound of its
+working range, that bound is widened (σ × 2 or ÷ 2, the mean by 3 σ_start) and the whole fit
+repeated, up to 3 times and never beyond the physical limits (mean 0.6–1.4 M, σ 0.02–0.4 M;
+a fit at such a limit fails); the initial ranges are not clipped to the limits, so fits that do
+not reach a bound are unchanged. If the covariance quality is not 3, the tail parameter with
+the largest relative uncertainty above 100% (not determined by the template) is fixed at its
+value and the fit repeated (up to twice). `signal_fits.json` records per fit the final working
+`ranges`, the physical `limits`, the widenings (`ranges_widened`) and the fixed parameters with
+their reason (`fixed`); the log, the plots and `signal_summary.md` list these steps. The templates are weighted (MC counts
 × L / N_processed); by default they are fitted as weighted histograms with SumW2-corrected
 uncertainties; for the fit the weights are rescaled to a mean of 1 (and the yield scaled back),
 because Minuit's convergence criterion depends on the overall scale of the likelihood.
@@ -337,7 +347,10 @@ default 150-600 GeV, as in `run_all.sh`).
   the pull sub-pad of the fit plots, the bias threshold (a warning above 0.5 σ) and the
   expected counts of the bias-test r plots, and fits of Asimov histograms (contents equal to
   the expectation), which must return the generating parameters. One of them guards against
-  the bias of bin-centre evaluation for wide bins.
+  the bias of bin-centre evaluation for wide bins. The signal-fit procedure: a width or peak
+  estimate far off widens the working range and gives the result of a fit with good start
+  values; a parameter at its physical limit fails the fit; with an inaccurate covariance an
+  undetermined tail parameter is fixed (and without one the fit fails).
 * **Closure test** (`tests/test_closure.py`): `tests/synthetic.py` generates inputs in the real
   format from known functions (dijet background, Crystal Ball signal at 200-500 GeV, and an
   extra 350 GeV sample kept out of the fits), with settings that differ on purpose from the
