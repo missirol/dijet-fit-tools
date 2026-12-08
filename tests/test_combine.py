@@ -119,3 +119,31 @@ def test_bias_summary_by_hand():
     assert s["median_bias_over_sigma"] == (1.5 - 1.0) / math.sqrt(14 / 3)
     empty = BT.summarise([10.0], mu=1.0, rrange=(-10.0, 10.0))
     assert empty["n"] == 0 and math.isnan(empty["bias_over_sigma"])
+
+
+def test_bias_test_asimov_result_validity():
+    """The Asimov fit for sigma_r (MultiDimFit --algo singles) is valid only with a result and two
+    positive uncertainties inside the r range; otherwise bias_test.py tries a narrower range
+    (outputs as printed by Combine 11.1.0 on a full-data case)."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import bias_test as BT
+    ok = " --- MultiDimFit ---\nbest fit parameter values and profile-likelihood uncertainties: \n" \
+         "   r :    +1.019   -0.711/+0.660 (68%)\n"
+    problem, res = BT.asimov_result(ok, -20, 20)
+    assert problem == "" and res == dict(r=1.019, err_lo=0.711, err_hi=0.660, sigma=pytest.approx(0.6855))
+    failed = "Doing initial fit: \n ---------------------------\n WARNING: MultiDimFit failed\n"
+    assert BT.asimov_result(failed, -20, 20) == ("no fit result", None)
+    edge = ("[ERROR] Closed range without finding crossing! \n --- MultiDimFit ---\n"
+            " Warning - No valid high-error found, will report difference to maximum of range for : r\n"
+            "   r :    +1.000   -0.029/+19.000 (68%)\n")
+    problem, res = BT.asimov_result(edge, -20, 20)
+    assert res is None and "edge of the range" in problem
+    low_edge = "   r :    +1.000   -21.000/+0.099 (68%)\n"  # error down to rMin, no warning printed
+    assert BT.asimov_result(low_edge, -20, 20)[1] is None
+    assert BT.asimov_result("   r :    +1.000   -0.000/+0.000 (68%)\n", -20, 20)[1] is None
+    # the ranges are tried from the widest, all contain mu = 1 and get narrower
+    rr = BT.ASIMOV_R_RANGES
+    assert all(lo < 1 < hi for lo, hi in rr)
+    assert all(b[1] - b[0] < a[1] - a[0] for a, b in zip(rr, rr[1:]))

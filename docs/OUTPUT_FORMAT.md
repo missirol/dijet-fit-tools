@@ -37,6 +37,9 @@ graviton); its description in the plots is `SIGNAL_LABEL` of `run_all.sh` (`prep
 | `bkg_CAT_<func>` | `RooGenericPdf` | each accepted background function (e.g. `bkg_CAT_dijet5`) |
 | `<func>_p<k>_CAT` | `RooRealVar` | parameters of background function `<func>` (floating, set to the fitted values) |
 | `bkg_CAT_norm` | `RooRealVar` | background yield in the fit range (floating; set to the fitted value of the default function) |
+| `turnon_CAT_e1`, `turnon_CAT_e2` | `RooRealVar` | only with the trigger turn-on: nuisance parameters of the turn-on of the category (value 0, range ±7; unit Gaussian constraints in the datacard) |
+| `turnon_CAT_a`, `turnon_CAT_b` | `RooFormulaVar(e1, e2)` | only with the trigger turn-on: parameters of the turn-on Φ(a + b (m − m0)/scale), (a, b) = fit + Σ_j √λ_j v_j e_j, e_j = `turnon_CAT_e<j>` (eigen-decomposition of their covariance from the efficiency fit); arguments of every `bkg_CAT_<func>` after its constants |
+| `turnon_CAT_m0`, `turnon_CAT_scale` | `RooConstVar` | only with the trigger turn-on: reference mass and scale [GeV] of the turn-on (the last arguments of every `bkg_CAT_<func>`) |
 
 Notes:
 
@@ -67,6 +70,22 @@ Notes:
   `background_fits.json`, `constants`), so that all fits of a function share one compiled
   formula. The parameters of the published form are in `background_fits.json`
   (`params_original`).
+* **Trigger turn-on** (only when `run_all.sh` has `TURNON_DATA`; see
+  `docs/ANALYSIS_CONVENTIONS.md` and `dijetfit/turnon.py`): every background function of the
+  category is multiplied by Φ(a + b (m − m0)/scale) = ½(1 + erf((m − μ)/σ)) (Φ the normal
+  cumulative distribution; a = `turnon_CAT_a`, b = `turnon_CAT_b`, m0 = `turnon_CAT_m0`, scale =
+  `turnon_CAT_scale`; σ = √2 scale/b, μ = m0 − a scale/b). At `turnon_CAT_e1` = `turnon_CAT_e2`
+  = 0 these are the values of the efficiency fit, with which the background functions were
+  fitted (in the fits they were fixed). The efficiency fits are in `turnon/turnon_fits.json` (per
+  category: `params` plateau, a, b with values and errors, `m0`, `scale`, `cov` of
+  (plateau, a, b), `cov_shape` of (a, b), `nuisance_basis` (the columns √λ_j v_j), `derived` μ, σ
+  with errors, the fit quality and the p-value) and `turnon/plots/turnon_CAT.*`;
+  `background_fits.json` repeats them per category (`turnon`: `function`, `fit_range`, `m0`,
+  `scale`, `params`, `derived`, `cov_shape`, `nuisance_basis`, `pvalue` of the efficiency fit)
+  and per fit (`turnon`: the fixed a, b, m0, scale). `dijet_workspace.json` has, per category,
+  `turnon` (null without a turn-on): `nuisances` (the names of e1, e2), `params` (the names of
+  a, b, m0, scale), `values` and `errors` of a and b, `constants` (m0, scale), `derived` (μ, σ
+  with errors) and `nuisance_basis`.
 * **Background functions in `bkg_CAT`** (at most 6): a fit is acceptable if it has status 0,
   covariance quality 3 (a minimisation with status ≠ 0 is repeated up to 3 times), no parameter
   at a limit (after up to 3 re-centrings of its range) and
@@ -124,6 +143,13 @@ rate         1         1
 pdfindex_CAT discrete
 ```
 
+With the trigger turn-on, two more lines constrain its nuisance parameters:
+
+```
+turnon_CAT_e1  param  0  1
+turnon_CAT_e2  param  0  1
+```
+
 `rate 1` means that the normalisation is taken from `ZprimeQQ_CAT_norm` / `bkg_CAT_norm`.
 The mass hypothesis is set with `-m`, e.g. `text2workspace.py card.txt -m 300`.
 
@@ -134,9 +160,10 @@ The mass hypothesis is set with `-m`, e.g. `text2workspace.py card.txt -m 300`.
 workspace: expected yields (signal at every mass, background) and normalised shapes (every
 background function, and the signal at every mass) at every bin centre. The signal process has the same name in all
 categories, so the signal strength `r` is common to all of them; the background parameters,
-yields and indices are separate per category (uncorrelated). There are no systematic
-uncertainties. `datacards.json` lists the names used by the later steps (categories, index
-parameters and their functions, signal masses).
+yields and indices are separate per category (uncorrelated). The only constrained nuisance
+parameters are those of the trigger turn-on, if any (separate per category). `datacards.json`
+lists the names used by the later steps (categories, index parameters and their functions,
+signal masses, `turnon_nuisances`).
 
 Fits with the `RooMultiPdf` use the options recommended for discrete profiling
 (`dijetfit/combine.py`, `DISCRETE_PROFILING_OPTIONS`):

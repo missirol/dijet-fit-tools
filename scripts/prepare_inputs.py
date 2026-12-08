@@ -18,9 +18,16 @@ patterns and none of the --exclude patterns. The category name CAT is the first 
 of the matching pattern, or the full histogram name if the pattern has no capture group.
 Every signal file must contain the same histograms.
 
+Trigger turn-on (optional, --turnon-data FILE --turnon-tag TAG): for every category, the
+histogram of FILE with the same name as the data histogram (denominator) and the one whose name
+with TAG removed is that name (numerator: the events passing the filter) are copied to
+            CAT/turnon_denominator, CAT/turnon_numerator
+for the efficiency fit (fit_turnon.py; see dijetfit/turnon.py).
+
 Usage:
     prepare_inputs.py --data DATA.root --signal SIGNAL_M200_*.root ... \
-        --categories 'REGEX' ['REGEX' ...] [--exclude 'REGEX' ...] -o inputs.root
+        --categories 'REGEX' ['REGEX' ...] [--exclude 'REGEX' ...] \
+        [--turnon-data FILE --turnon-tag TAG] -o inputs.root
 """
 import argparse
 import re
@@ -28,6 +35,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from dijetfit import turnon as T  # noqa: E402
 from dijetfit.common import (DATA_NAME, SIGNAL_LABEL, mass_from_filename, select_categories,  # noqa: E402
                              setup_root, signal_hist_name)
 
@@ -64,9 +72,16 @@ def main():
                          "match); the first capture group, if any, is the category name")
     ap.add_argument("--exclude", nargs="*", default=[], metavar="REGEX",
                     help="regular expressions of histogram names to leave out")
+    ap.add_argument("--turnon-data", metavar="FILE",
+                    help="ROOT file with the trigger-efficiency histograms (denominator: the "
+                         "category histogram name; numerator: the name with --turnon-tag)")
+    ap.add_argument("--turnon-tag", metavar="TAG",
+                    help="string that the numerator name adds to the denominator name")
     ap.add_argument("-o", "--output", default="inputs.root", help="output ROOT file")
     args = ap.parse_args()
 
+    if bool(args.turnon_data) != bool(args.turnon_tag):
+        sys.exit("ERROR: --turnon-data and --turnon-tag go together")
     ROOT = setup_root()
 
     fdata = ROOT.TFile.Open(args.data)
@@ -102,6 +117,31 @@ def main():
         h.SetTitle(f"data, {cat}")
         d.WriteObject(h, DATA_NAME)
         yields[(cat, "data")] = h.Integral()
+
+    if args.turnon_data:
+        ft = ROOT.TFile.Open(args.turnon_data)
+        if not ft or ft.IsZombie():
+            sys.exit(f"ERROR: cannot open {args.turnon_data}")
+        tnames = histogram_names(ft)
+        print(f"\nTrigger turn-on histograms from {Path(args.turnon_data).name} (numerator tag "
+              f"{args.turnon_tag})")
+        for cat, raw in sorted(cats.items()):
+            if raw not in tnames:
+                sys.exit(f"ERROR: no histogram {raw} (turn-on denominator) in {args.turnon_data}")
+            try:
+                rnum = T.find_numerator(tnames, raw, args.turnon_tag)
+            except ValueError as exc:
+                sys.exit(f"ERROR: {args.turnon_data}: {exc}")
+            hd, hn = ft.Get(raw), ft.Get(rnum)
+            if not same_binning(hd, hn):
+                sys.exit(f"ERROR: {rnum} and {raw} have different binnings")
+            for src, name in ((hd, T.HIST_DEN), (hn, T.HIST_NUM)):
+                h = src.Clone(name)
+                h.SetDirectory(0)
+                h.SetTitle(f"{name.split('_')[1]} of the turn-on, {cat}")
+                out.Get(cat).WriteObject(h, name)
+            print(f"  {cat}: {rnum} / {raw} ({hn.Integral():.6g} / {hd.Integral():.6g})")
+        ft.Close()
 
     for mass, path in sorted(signals.items()):
         f = ROOT.TFile.Open(path)
@@ -142,6 +182,8 @@ def main():
                        f"lumi_invnb={args.lumi:g}; signal_xsec=1nb; nevents_hist={args.nevents_hist}; "
                        f"data={Path(args.data).name}; "
                        f"categories={' '.join(args.categories)}; exclude={' '.join(args.exclude)}; "
+                       + (f"turnon_data={Path(args.turnon_data).name}; turnon_tag={args.turnon_tag}; "
+                          if args.turnon_data else "")
                        + "; ".join(f"M{m}={Path(p).name}" for m, p in sorted(signals.items())))
     out.cd()
     meta.Write()

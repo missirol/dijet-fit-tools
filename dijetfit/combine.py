@@ -23,12 +23,14 @@ DISCRETE_PROFILING_OPTIONS = [
 
 
 def datacard_text(cat, ws_file, workspace="w", signal=SIGNAL_PROCESS, bkg=BKG_PROCESS,
-                  data=DATA_NAME):
+                  data=DATA_NAME, gaussian_params=()):
     """Datacard of one category. Signal and background are the pdfs <process>_<cat> of the
     workspace; their yields are the workspace functions <pdf>_norm (Combine multiplies them by
     the rate, here 1): the signal yield for sigma = 1 nb as a function of MH (x r), the floating
     background yield. The background parameters and the yield float freely; the index of the
-    RooMultiPdf is declared as a discrete nuisance parameter."""
+    RooMultiPdf is declared as a discrete nuisance parameter. gaussian_params: workspace
+    parameters with a unit Gaussian constraint (param 0 1), e.g. the nuisances of a trigger
+    turn-on."""
     w = max(len(cat), len(signal), len(bkg), len(data))
 
     def col(label, *xs):
@@ -52,6 +54,7 @@ def datacard_text(cat, ws_file, workspace="w", signal=SIGNAL_PROCESS, bkg=BKG_PR
         col("rate", "1", "1"),
         "-" * 40,
         f"pdfindex_{cat}  discrete",
+        *(f"{p}  param  0  1" for p in gaussian_params),
         "",
     ])
 

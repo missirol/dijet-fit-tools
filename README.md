@@ -12,7 +12,7 @@ analysis case (inputs and categories of your choice) in [studies/cases/README.md
 ## Setup
 
 ROOT 6.36.14 (PyROOT, RooFit), numpy, and CMS Combine 11.1.0 (`RooMultiPdf` in step 5, the
-datacards and statistical tests in steps 6-7). `setup/install_env.sh [PREFIX]` creates such
+datacards and statistical tests in steps 6-8). `setup/install_env.sh [PREFIX]` creates such
 an environment from conda-forge (default `<repo>/env`, with micromamba in `<repo>/bin`; Linux
 x86-64; it can be run from any directory). Then work in it in one of three ways (all commands
 in this README assume one of them):
@@ -49,7 +49,8 @@ separately (see [Bias test](#bias-test-step-8)).
 
 | step | script | does | main outputs |
 |---|---|---|---|
-| 1 | `scripts/prepare_inputs.py` | collects the m_jj histograms of the categories selected by regular expressions (`--categories`, `--exclude`; the category name is the first capture group); data unchanged, signal scaled to σ = 1 nb: × `--lumi` (nb⁻¹, default 680000) / integral of `eventsProcessed`; `--signal-label` (`SIGNAL_LABEL` in `run_all.sh`) describes the signal in the plots (`ZprimeQQ` is only the internal process name) | `inputs.root` with `CAT/data_obs`, `CAT/ZprimeQQ_<MASS>`, TNamed `provenance` and `signal_label` |
+| 1 | `scripts/prepare_inputs.py` | collects the m_jj histograms of the categories selected by regular expressions (`--categories`, `--exclude`; the category name is the first capture group); data unchanged, signal scaled to σ = 1 nb: × `--lumi` (nb⁻¹, default 680000) / integral of `eventsProcessed`; `--signal-label` (`SIGNAL_LABEL` in `run_all.sh`) describes the signal in the plots (`ZprimeQQ` is only the internal process name) | `inputs.root` with `CAT/data_obs`, `CAT/ZprimeQQ_<MASS>`, TNamed `provenance` and `signal_label`; with `--turnon-data`, `CAT/turnon_denominator`, `CAT/turnon_numerator` |
+| 1b | `scripts/fit_turnon.py` | only with `TURNON_DATA` (trigger turn-on, see below): fits the efficiency of the online filter per category, plateau × ½(1 + erf((m − μ)/σ)) = plateau × Φ(a + b (m − m0)/scale), in `TURNON_XMIN`–`TURNON_XMAX` (default 130–500 GeV) | `turnon/turnon_fits.json`, `turnon_summary.md`, plots |
 | 2 | `scripts/fit_background.py` | fits candidate background functions to `data_obs` per category; selects the passing ones; with `--scan`, chooses the common fit range (per-category rebinning only for studies, with `--rebin-factors`; `--rebin CAT=N` fixes it without a scan) | `background_fits.json`, `background_summary.md`, plots |
 | 3 | `scripts/fit_signal.py` | fits each signal template with a double-sided Crystal Ball, in the same range/binning | `signal_fits.json`, `signal_summary.md`, plots |
 | 4 | `scripts/parametrize_signal.py` | interpolates the signal parameters and yield in the mass (spline by default, `--default-model polN` / `--model PARAM=polN` for polynomials) | `signal_parametrisation.json`, plots |
@@ -70,6 +71,34 @@ selects the histograms whose whole name matches one of the patterns (and none of
 analysis defaults, set in `run_all.sh` (`CATEGORIES`, `EXCLUDE`), select the 11 |Δy| slices
 `L1SCaloJet_Std_Mjj150dPhi1p0dY<A>to<B>_J1J2_mass` and leave out the inclusive `0p0to1p1`.
 All later steps work on whatever categories `inputs.root` contains.
+
+### Trigger turn-on (steps 1, 1b, 2, 5, 6, 8)
+
+An online filter based on other objects than those of the analysis (L1S CaloJet cases: the
+filter on standard L1T jets) sculpts the m_jj spectrum at low mass. With `TURNON_DATA=FILE`
+(a file with, per category, the m_jj histogram of an efficiency sample, the denominator, and the
+same histogram for the events passing the filter, whose name adds `TURNON_TAG`, default
+`PassFilterDijetEt30`):
+
+* `prepare_inputs.py --turnon-data FILE --turnon-tag TAG` copies both histograms to
+  `CAT/turnon_denominator` and `CAT/turnon_numerator`;
+* `fit_turnon.py` fits the efficiency (binomial likelihood, Newton's method with the exact
+  Hessian) with the same function for every category, written as plateau × Φ(a + b (m − m0)/scale)
+  (the erf turn-on in a well-conditioned form: μ and σ are nearly degenerate when only the tail of
+  the turn-on is in the range; they are reported, derived from a and b); a fit fails if it does
+  not converge to a positive-definite covariance, or with the plateau at 0 or 1 (outside
+  (10⁻³, 1 − 10⁻⁶)) or b ≤ 0 (the analysis case then fails); the p-value is reported;
+* `fit_background.py --turnon turnon/turnon_fits.json` multiplies every background function by
+  Φ(a + b (m − m0)/scale) with a and b fixed to the efficiency fit (the plateau is absorbed by
+  the yield); the starting values include it;
+* `build_workspace.py` writes a and b as functions of two nuisance parameters per category
+  (eigenvectors of their covariance), and `make_datacards.py` constrains them with unit
+  Gaussians (`param 0 1`), uncorrelated across categories;
+* `bias_test.py` generates the toys with the nuisances at their nominal values
+  (`--toysNoSystematics`) and fits them with the nuisances floating within their constraints;
+  `--pull-toys` is not available (Combine's FitDiagnostics crashes on these workspaces).
+
+Without `TURNON_DATA` (the default, e.g. for L1T jets) nothing changes.
 
 ### Fit range and binning (step 2)
 
@@ -199,7 +228,8 @@ Each part leaves a marker when it finishes, so the same command continues an int
 `OUTDIR/case_config.txt`, and a rerun with another configuration in the same directory is
 refused. The bias settings (`BIAS_MU`, `BIAS_NTOYS`, `BIAS_GENERATE`, `BIAS_MASSES`, `BIAS=0` to
 skip it, ...) are listed in the header of the script; see also
-[studies/cases/README.md](studies/cases/README.md).
+[studies/cases/README.md](studies/cases/README.md). The individual commands of every step, to
+reproduce a case by hand or rerun one step, are in [docs/REPRODUCE.md](docs/REPRODUCE.md).
 
 ## Expected limits (step 7)
 
@@ -246,9 +276,13 @@ flagged in the tables (`above_threshold`) and listed at the end of `bias_summary
 reference: added in quadrature, a bias b increases the total uncertainty by √(1 + b²) − 1, i.e.
 12% for b = 0.5 and 1% for b = 0.14 (a stricter threshold used in some analyses); a 68% interval
 shifted by b covers the true value in 62.5% (b = 0.5) or 67.8% (b = 0.14) of cases. The expected uncertainty σ_r at each mass is measured first (Asimov, μ = 1,
-`--robustFit`). With `--pull-toys K`, the first K toys of each point (taken from as many jobs
-as needed) are also fitted with uncertainties (`--robustFit 1`, about a minute per toy) and the
-pulls (r_fit − μ)/σ_r are reported.
+`MultiDimFit --algo singles --robustFit 1`, in narrower r ranges in turn until the fit and both
+uncertainties are valid: with the full data set σ_r is much smaller than the widest range, where
+the fit or its error scan can fail; `asimov.<M>` in `bias_results.json` has σ_r, the two
+uncertainties and the range used, `r_range`). With `--pull-toys K`, the first K toys of each point (taken from as many jobs
+as needed) are also fitted with uncertainties (`FitDiagnostics --robustFit 1`, about a minute per toy) and the
+pulls (r_fit − μ)/σ_r are reported. FitDiagnostics (Combine 11.1.0) crashes on workspaces with a
+trigger turn-on (Gaussian-constrained nuisances), so `--pull-toys` is not available for them.
 
 Every job (`--toys-per-job` toys) has its own random seed. A toy fit counts as successful only if
 it has a result in Combine's output tree, and the Combine log of every job is checked: the
@@ -309,7 +343,8 @@ default 150-600 GeV, as in `run_all.sh`).
   short bias test, and refuses another configuration in the same directory;
   `bias_test.py` runs end to end (two generators, several jobs: every fit counted in the
   Combine log, unique seeds, pull toys from several jobs, fixed-function fits close) and keeps
-  going when a Combine job fails.
+  going when a Combine job fails; the Asimov fit for σ_r retries a narrower r range when the
+  first one fails, and its output is accepted only with valid uncertainties inside the range.
 * **Demo, study and setup tests** (`tests/test_demo.py`, `tests/test_studies.py`,
   `tests/test_setup.py`; marked `slow`): the bin-normalisation demo runs and shows the expected
   biases; the category study runs on synthetic histograms (no scheme above the upper bound);
@@ -317,9 +352,23 @@ default 150-600 GeV, as in `run_all.sh`).
   fake one that fails if loaded).
 * **Scan test** (also in `tests/test_closure.py`): a background with a turn-on just above the
   configured lower edge; `fit_background.py --scan` must raise the lower edge past it.
+* **Trigger turn-on** (`tests/test_turnon.py`, and a closure test in `tests/test_closure.py`):
+  the efficiency fit returns the true turn-on, the nuisance basis reproduces the covariance,
+  the derivatives of the likelihood, the workspace formulas of a and b, background fits of Asimov data with a fixed turn-on, the
+  datacard lines; in the closure test, data sculpted by an online filter whose efficiency is
+  measured in a separate file run through `run_all.sh` with `TURNON_DATA`: the efficiency fits
+  agree with the truth, the fit range stays as configured, the generating function × turn-on
+  reproduces the true spectrum, the nuisances reach the workspace, the datacards and the
+  combined workspace, and a short bias test returns the injected signal strength
+  (`--pull-toys` is refused).
+* **Manual instructions** (`tests/test_drivers.py`): the commands of
+  [docs/REPRODUCE.md](docs/REPRODUCE.md) call the same scripts with the same options as
+  `run_all.sh` and `studies/run_case.sh`, and every setting of `run_all.sh` is described there.
 
 The synthetic inputs can also be generated on their own: `python tests/synthetic.py -o DIR
-[--turnon-mid M]` prints the matching `run_all.sh` command.
+[--turnon-mid M] [--trigger-mu M]` prints the matching `run_all.sh` command (`--turnon-mid`: a
+turn-on in the background itself, for the scan test; `--trigger-mu`: an online filter with a
+separate efficiency file, for the trigger turn-on).
 
 ## Inputs
 

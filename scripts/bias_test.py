@@ -25,16 +25,20 @@ by sqrt(1 + b^2) - 1, i.e. 1% for b = 0.14 (a stricter threshold used in some an
 68.3% (b = 0), 67.8% (0.14), 62.5% (0.5).
 
 With --pull-toys K, the first K toys of each point are also fitted with uncertainties
-(FitDiagnostics --robustFit 1, envelope; ~1 minute per toy): pull = (r_fit - mu) / sigma, with
+(FitDiagnostics --robustFit 1, envelope; ~1 minute per toy; FitDiagnostics of Combine 11.1.0
+crashes on workspaces with Gaussian-constrained nuisances such as a trigger turn-on): pull = (r_fit - mu) / sigma, with
 the uncertainty on the side of the injected value. The default Hesse/Minos errors are not usable
 with the envelope (the function index changes during the error scan).
 
 The expected uncertainty sigma_r at each mass (Asimov data, mu = 1, envelope, --robustFit) is
-measured first; the range of r in the fits is mu +- R_RANGE_SIGMAS x sigma_r.
+measured first (MultiDimFit --algo singles, in the r ranges of ASIMOV_R_RANGES in turn until the
+fit and both uncertainties are valid, i.e. positive and inside the range); the range of r in the
+fits is mu +- R_RANGE_SIGMAS x sigma_r.
 
 Outputs (in --outdir):
   bias_results.json     per point: settings, per-toy results, summary statistics (with
-                        `above_threshold`); `points_above_threshold`: the points with a warning
+                        `above_threshold`); `points_above_threshold`: the points with a warning;
+                        `asimov`: per mass, r, err_lo, err_hi, sigma and the r range used (r_range)
   bias_summary.md       tables, and the list of points above the threshold
   plots/rfit_<gen>_<fit>_M<M>_mu<mu>.png   distribution of r_fit with a Gaussian fit
   plots/pull_<gen>_M<M>_mu<mu>.png         pull distributions (with --pull-toys)
@@ -66,6 +70,8 @@ from dijetfit.common import read_json, setup_root, write_json  # noqa: E402
 from dijetfit.plotting import fit_plot  # noqa: E402
 
 R_RANGE_SIGMAS = 20.0
+# r ranges of the Asimov fit for sigma_r, tried in turn (around the injected mu = 1)
+ASIMOV_R_RANGES = ((-20, 20), (-4, 6), (-1, 3), (0.5, 1.5))
 BIAS_THRESHOLD = 0.5  # default of --bias-threshold (warning, not a failure)
 
 
@@ -93,6 +99,24 @@ def gen_indices(meta, gen):
             k = int(re.fullmatch(r"alt(\d+)", gen).group(1))
             out[c] = k if k < n else v["default_index"]
     return out
+
+
+def asimov_result(text, rmin, rmax):
+    """(problem, result) of an Asimov fit from its MultiDimFit --algo singles output: result
+    dict(r, err_lo, err_hi, sigma), or None with the reason. An uncertainty that is not positive
+    or reaches the edge of the r range [rmin, rmax] (a failed error scan) is not valid."""
+    m = re.findall(r"^\s*r\s*:\s*([-+0-9.eE]+)\s+-([0-9.eE+]+)/\+([0-9.eE+]+)", text, re.M)
+    if not m or "MultiDimFit failed" in text:
+        return "no fit result", None
+    r, lo, hi = map(float, m[-1])
+    tol = 1e-3 * (rmax - rmin)
+    if not all(math.isfinite(v) for v in (r, lo, hi)) or lo <= 0 or hi <= 0:
+        # a failed error scan (e.g. -0/+0) would collapse the r range of every toy fit
+        return f"no valid uncertainty (r = {r}, -{lo}/+{hi})", None
+    if "No valid" in text or r - lo <= rmin + tol or r + hi >= rmax - tol:
+        # an error that reaches the edge of the range would widen the r range of the toy fits
+        return f"uncertainty reaches the edge of the range (r = {r}, -{lo}/+{hi})", None
+    return "", dict(r=r, err_lo=lo, err_hi=hi, sigma=0.5 * (lo + hi))
 
 
 def read_tree(ROOT, path, tree, columns):
@@ -152,12 +176,18 @@ class Runner:
 
     def asimov_sigma(self, mass):
         d = self.work / f"asimov_M{mass}"
-        cmd = ["-M", "FitDiagnostics", self.ws, "-m", mass, "-t", "-1", "--expectSignal", 1,
-               "--toysNoSystematics", "--rMin", -20, "--rMax", 20, "--robustFit", 1,
-               "--skipBOnlyFit", *C.DISCRETE_PROFILING_OPTIONS, "-n", ".asimov"]
+        # MultiDimFit --algo singles, not FitDiagnostics: FitDiagnostics (Combine 11.1.0) crashes
+        # on workspaces with Gaussian-constrained nuisances (e.g. a trigger turn-on).
+        # The fit is tried in the r ranges of ASIMOV_R_RANGES in turn, until one gives a valid
+        # result: with large data sets sigma_r is much smaller than the widest range, and the fit
+        # or its error scan can then fail (no result, or an error reaching the edge of the range).
+        cmds = [["-M", "MultiDimFit", self.ws, "-m", mass, "-t", "-1", "--expectSignal", 1,
+                 "--toysNoSystematics", "--rMin", lo, "--rMax", hi, "--algo", "singles",
+                 "--robustFit", 1, *C.DISCRETE_PROFILING_OPTIONS, "-n", ".asimov"]
+                for lo, hi in ASIMOV_R_RANGES]
         # the settings include the exact Combine commands, so that a job is reused only if it was
         # run with the same options
-        settings = self._settings(kind="asimov", mass=mass, commands=[list(map(str, cmd))])
+        settings = self._settings(kind="asimov", mass=mass, commands=[list(map(str, c)) for c in cmds])
         done = self._reuse(d, settings)
         if done is not None:
             return done
@@ -165,17 +195,21 @@ class Runner:
         (d / "done.json").unlink(missing_ok=True)
         log = d / "combine.log"
         log.write_text("")
-        self.combine(cmd, d, log)
-        m = re.findall(r"Best fit r: ([-0-9.eE+]+)\s+-([0-9.eE+]+)/\+([0-9.eE+]+)", log.read_text())
-        if not m:
-            raise RuntimeError(f"no Asimov fit result in {log}")
-        r, lo, hi = map(float, m[-1])
-        if not all(math.isfinite(v) for v in (r, lo, hi)) or lo <= 0 or hi <= 0:
-            # a failed error scan (e.g. -0/+0) would collapse the r range of every toy fit
-            raise RuntimeError(f"Asimov fit without a valid uncertainty on r (r = {r}, -{lo}/+{hi}) in {log}")
-        res = dict(r=r, err_lo=lo, err_hi=hi, sigma=0.5 * (lo + hi))
-        self._finish(d, settings, res)
-        return res
+        problems = []
+        for (rmin, rmax), cmd in zip(ASIMOV_R_RANGES, cmds):
+            n0 = len(log.read_text())
+            try:
+                self.combine(cmd, d, log)
+            except RuntimeError as exc:  # e.g. a crash: try the next range
+                problems.append(f"r in [{rmin:g}, {rmax:g}]: {exc}")
+                continue
+            problem, res = asimov_result(log.read_text()[n0:], rmin, rmax)
+            if res is not None:
+                res["r_range"] = [rmin, rmax]
+                self._finish(d, settings, res)
+                return res
+            problems.append(f"r in [{rmin:g}, {rmax:g}]: {problem}")
+        raise RuntimeError(f"no valid Asimov fit result in {log} ({'; '.join(problems)})")
 
     def job(self, gen, mass, mu, j, ntoys, seed, rrange, pull_toys):
         """Generate ntoys toys and fit them; returns the per-toy results of this job."""
@@ -411,6 +445,10 @@ def main():
     meta = read_json(meta_path)
     if not meta.get("combined_workspace"):
         sys.exit("ERROR: no combined workspace (make_datacards.py was run with --no-text2workspace)")
+    if args.pull_toys and any(v.get("turnon_nuisances") for v in meta["categories"].values()):
+        # FitDiagnostics (Combine 11.1.0) crashes on workspaces with Gaussian-constrained nuisances
+        sys.exit("ERROR: --pull-toys is not available with a trigger turn-on (FitDiagnostics crashes "
+                 "on workspaces with constrained nuisances)")
     masses = args.masses or sorted(set.intersection(
         *(set(v["masses"]) for v in meta["categories"].values())))
     lo_m, hi_m = meta["mass_range"]

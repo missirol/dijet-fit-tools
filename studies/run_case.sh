@@ -13,7 +13,8 @@
 #
 # Settings (environment variables):
 #   run_all.sh settings, passed on unchanged: CATEGORIES, EXCLUDE, XMIN, XMAX, SCAN_MAX, SCAN_STEP,
-#     MIN_DISTANCE, LUMI, SIGNAL_LABEL, LIMIT_STEP, FORMATS (default here: png), REBIN_FACTORS, SCAN_MAX_UNBINNED
+#     MIN_DISTANCE, LUMI, SIGNAL_LABEL, LIMIT_STEP, FORMATS (default here: png), REBIN_FACTORS, SCAN_MAX_UNBINNED,
+#     TURNON_DATA, TURNON_TAG, TURNON_XMIN, TURNON_XMAX
 #   BIAS               1 (default) to run the bias test, 0 to skip it
 #   BIAS_MASSES        signal masses                    (default: all signal masses of the case)
 #   BIAS_MU            injected signal strengths       (default: "1")
@@ -68,6 +69,9 @@ code_version() {
 config() {
   echo "code: $(code_version)"
   for f in "${INPUTS[@]}"; do echo "input: $f $(stat -c '%s bytes, modified %Y' "$f")"; done
+  if [ -n "${TURNON_DATA:-}" ]; then
+    echo "turn-on input: $TURNON_DATA $(stat -c '%s bytes, modified %Y' "$TURNON_DATA")"
+  fi
   "$HERE/run_all.sh" --print-config
   for v in BIAS BIAS_MASSES BIAS_MU BIAS_NTOYS BIAS_GENERATE BIAS_TOYS_PER_JOB BIAS_SEED; do
     echo "$v=${!v}"

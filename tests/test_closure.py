@@ -5,6 +5,9 @@
   stay as configured, and every step must give back the truth.
 * Scan test: a background with a turn-on just above the configured lower edge; the background
   step with --scan must raise the lower edge past the turn-on.
+* Trigger test: data sculpted by an online filter whose efficiency is measured separately; the
+  workflow with TURNON_DATA must model the turn-on (efficiency fit, background x turn-on,
+  nuisance parameters in the workspace and datacards).
 
 The workflow runs once per test module (a few minutes); select or skip these tests with
 `pytest -m closure` / `pytest -m "not closure"`. Pass `--basetemp DIR` to keep the outputs.
@@ -96,6 +99,8 @@ def expected_counts_of_fit(ROOT, fit, edges, tag):
         al.add(v)
         keep.append(v)
     keep += B.add_constants(ROOT, al, fit.get("constants"), "c", tag)  # the per-fit constants
+    if fit.get("turnon"):  # the fixed trigger turn-on, after the constants
+        keep += B.add_constants(ROOT, al, [fit["turnon"][k] for k in ("a", "b", "m0", "scale")], "t", tag)
     lo, hi = np.array(edges[:-1]), np.array(edges[1:])
     pdf = B.make_pdf(ROOT, f"pdf_{tag}", fit["name"], al, fit["formula"], B.bin_sum_nbins(lo, hi))
     return B.expected_counts(ROOT, x, pdf, fit["norm"]["value"], lo, hi, B.needs_bin_integration(lo, hi))
@@ -618,7 +623,38 @@ def test_bias_test_survives_a_failing_job_and_resumes(run, tmp_path, monkeypatch
                         BT.C.DISCRETE_PROFILING_OPTIONS + ["--X-rtd", "MINIMIZER_freezeDisassociatedParams"])
     BT.main()
     assert json.loads((tmp_path / "bias_results.json").read_text())["resumed"] == {"asimov": 0, "toys": 0}
-    assert calls.count("GenerateOnly") == 2 and calls.count("FitDiagnostics") == 1
+    assert calls.count("GenerateOnly") == 2 and calls.count("MultiDimFit") == 3  # 2 jobs (fixed fit) + the Asimov fit
+
+
+def test_bias_test_asimov_fit_retries_a_narrower_range(run, tmp_path, monkeypatch):
+    """An Asimov fit that fails in the widest r range (simulated) is repeated in the next range of
+    ASIMOV_R_RANGES; its result is used, and the range is recorded."""
+    sys.path.insert(0, str(REPO / "scripts"))
+    import bias_test as BT
+    m = expected_masses(run["fit_range"])[-1]
+    calls = []
+
+    def fake_run(cmd, cwd, log, _run=BT.C.run):
+        calls.append(list(map(str, cmd)))
+        if "-t" in cmd and str(cmd[cmd.index("-t") + 1]) == "-1" and \
+                str(cmd[cmd.index("--rMin") + 1]) == str(BT.ASIMOV_R_RANGES[0][0]):
+            with open(log, "a") as f:
+                f.write("Doing initial fit: \n WARNING: MultiDimFit failed\n")
+            return
+        return _run(cmd, cwd, log)
+
+    monkeypatch.setattr(BT.C, "run", fake_run)
+    monkeypatch.setattr(sys, "argv", ["bias_test.py", str(run["out"] / "datacards" / "datacards.json"),
+                                      "-o", str(tmp_path), "--masses", str(m), "--mu", "1",
+                                      "--ntoys", "2", "--toys-per-job", "2", "--fits", "fixed",
+                                      "--jobs", "1", "--formats", "png"])
+    BT.main()
+    res = json.loads((tmp_path / "bias_results.json").read_text())
+    a = res["asimov"][str(m)]
+    assert a["r_range"] == list(BT.ASIMOV_R_RANGES[1]) and a["sigma"] > 0 and res["failed_jobs"] == []
+    asimov_calls = [c for c in calls if "-1" in c and "--algo" in c and "singles" in c]
+    assert len(asimov_calls) == 2
+    assert "no fit result" not in (tmp_path / "bias_summary.md").read_text()
 
 
 def test_bias_test_survives_a_failed_asimov_fit(run, tmp_path, monkeypatch):
@@ -758,6 +794,100 @@ def test_fit_range_scan_cuts_a_turnon(ROOT, fit_range, tmp_path_factory):
     # the scan log shows that the fits failed at the configured lower edge
     first = next(line for line in bkg["scan_log"] if "xmin = " in line)
     assert f"xmin = {xmin:g} GeV" in first and "failing" in first, first
+
+
+# ---- trigger turn-on ------------------------------------------------------------------------------
+def test_trigger_turnon_closure(ROOT, fit_range, tmp_path_factory):
+    """Data sculpted by an online filter (erf turn-on, efficiency 0.71 x plateau at the lower edge
+    of the fit range), with the efficiency measured in a separate file: the workflow with
+    TURNON_DATA fits the efficiency (the true turn-on within the uncertainties), keeps the
+    configured fit range, multiplies every background function by the turn-on (fixed) so that
+    the generating function describes the data and returns the true spectrum, and carries the
+    turn-on into the workspace (two nuisance parameters per category, of which its parameters a
+    and b are functions) and the datacards (unit Gaussian constraints); the combined workspace
+    checks, the expected limits and a short bias test run (--pull-toys is refused)."""
+    xmin, xmax = fit_range
+    base = tmp_path_factory.mktemp("trigger")
+    trigger = dict(plateau=0.9, mu=xmin - 10.0, sigma=25.0)
+    truth = syn.generate(base / "inputs", seed=24680, trigger=trigger)
+    out = base / "output"
+    env = dict(os.environ, OUT=str(out), **syn.workflow_config(xmin, xmax),
+               TURNON_DATA=truth["files"]["trigger"], TURNON_TAG=syn.TRIGGER_TAG,
+               TURNON_XMIN=f"{xmin - 30.0:g}", TURNON_XMAX=f"{xmax:g}")
+    proc = subprocess.run([str(REPO / "run_all.sh"), truth["files"]["data"], *truth["files"]["signal"]],
+                          env=env, capture_output=True, text=True, cwd=base)
+    (base / "run_all.log").write_text(proc.stdout + proc.stderr)
+    assert proc.returncode == 0, f"run_all.sh failed, see {base / 'run_all.log'}"
+    load = lambda p: json.loads((out / p).read_text())  # noqa: E731
+    ton, bkg, ws, cards = (load("turnon/turnon_fits.json"), load("background/background_fits.json"),
+                           load("workspace/dijet_workspace.json"), load("datacards/datacards.json"))
+    assert (out / "1b_fit_turnon.log").exists()
+    assert ton["fit_range"] == [xmin - 30.0, xmax]
+    assert bkg["fit_range"] == [xmin, xmax]  # the turn-on is modelled: no need to raise the lower edge
+    e = syn.edges()
+    sel = (e[:-1] >= xmin - 1e-9) & (e[1:] <= xmax + 1e-9)
+    for cat in syn.CATEGORIES:
+        c = cat_name(cat)
+        r = ton["categories"][c]
+        assert r["ok"], (c, r["status"], r["cov_status"], r["params_at_limit"])
+        # the true parameters at the reference mass and scale of the fit
+        true = dict(plateau=trigger["plateau"],
+                    a=np.sqrt(2) * (r["m0"] - trigger["mu"]) / trigger["sigma"],
+                    b=np.sqrt(2) * r["scale"] / trigger["sigma"])
+        for k, v in true.items():
+            assert abs(r["params"][k]["value"] - v) < MAX_PULL * r["params"][k]["error"], (c, k, r["params"][k], v)
+        assert abs(r["correlation_a_b"]) < 1e-6 and xmin - 30.0 < r["m0"] < xmax
+        assert (out / "turnon" / "plots" / f"turnon_{c}.png").exists()
+        cb = bkg["categories"][c]
+        assert cb["turnon"]["params"]["a"]["value"] == r["params"]["a"]["value"]
+        gen = cb["fits"]["dijet4"]
+        assert gen["turnon"] == dict(a=r["params"]["a"]["value"], b=r["params"]["b"]["value"],
+                                     m0=r["m0"], scale=r["scale"])
+        assert not gen["verdict"].startswith("fail"), (c, gen["verdict"])
+        assert all(f["turnon"] is not None for f in cb["fits"].values() if not f.get("exception"))
+        # the generating function x the fitted turn-on reproduces the true expectation
+        nu_true = syn.background_expected(cat, trigger=trigger)[sel]
+        nu_fit = expected_counts_of_fit(ROOT, gen, cb["bin_edges"], f"trig_{cat}")
+        dist = float(np.sum((nu_fit - nu_true) ** 2 / nu_true))
+        assert dist < 3 * gen["npar"] + 10, (c, dist)  # + the (small) turn-on uncertainty
+        # workspace and datacards
+        wt = ws["categories"][c]["turnon"]
+        assert wt["nuisances"] == [f"turnon_{c}_e1", f"turnon_{c}_e2"]
+        assert cards["categories"][c]["turnon_nuisances"] == wt["nuisances"]
+        card = (out / "datacards" / f"datacard_{c}.txt").read_text().split("\n")
+        assert all(f"{n}  param  0  1" in card for n in wt["nuisances"])
+    assert ws["checks"]["max_abs_diff_bkg_chi2"] < 0.1
+    # the combined workspace: the nuisances and the functions a, b of every category
+    f = ROOT.TFile.Open(str(out / "datacards" / "datacard_combined.root"))
+    w = f.Get("w")
+    for cat in syn.CATEGORIES:
+        c = cat_name(cat)
+        for n in (f"turnon_{c}_e1", f"turnon_{c}_e2"):
+            assert w.var(n) and not w.var(n).isConstant(), n
+        for k in ("a", "b"):
+            fv = w.function(f"turnon_{c}_{k}")
+            assert fv and fv.getVal() == pytest.approx(ton["categories"][c]["params"][k]["value"])
+    f.Close()
+    assert (out / "limits" / "limits.json").exists()  # the expected limits ran with the nuisances
+    # the bias test runs with the nuisances (its Asimov fit for sigma_r, the toy fits); with
+    # FitDiagnostics (Combine 11.1.0) the Asimov fit crashed on such workspaces
+    m = expected_masses(fit_range)[-1]
+    p = subprocess.run([sys.executable, str(REPO / "scripts" / "bias_test.py"),
+                        out / "datacards" / "datacards.json", "-o", base / "bias", "--masses", str(m),
+                        "--mu", "1", "--ntoys", "4", "--toys-per-job", "4", "--jobs", "1",
+                        "--formats", "png"], capture_output=True, text=True)
+    (base / "bias_test.log").write_text(p.stdout + p.stderr)
+    assert p.returncode == 0, p.stderr[-3000:]
+    res = json.loads((base / "bias" / "bias_results.json").read_text())
+    assert res["failed_jobs"] == [] and res["incomplete"] == []
+    a = res["asimov"][str(m)]
+    assert a["sigma"] > 0 and abs(a["r"] - 1.0) < 0.1 * a["sigma"], a
+    for mode in ("envelope", "fixed"):
+        assert res["points"][0]["summary"][mode]["n"] == 4
+    p = subprocess.run([sys.executable, str(REPO / "scripts" / "bias_test.py"),
+                        out / "datacards" / "datacards.json", "-o", base / "bias_pulls", "--masses", str(m),
+                        "--pull-toys", "2"], capture_output=True, text=True)
+    assert p.returncode != 0 and "--pull-toys is not available with a trigger turn-on" in p.stderr
 
 
 # ---- options and error paths, on the closure inputs ------------------------------------------

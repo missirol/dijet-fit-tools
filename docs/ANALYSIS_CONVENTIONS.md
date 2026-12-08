@@ -45,6 +45,34 @@ code, the tests and this file. How the workflow implements them is described in
   is represented: first the highest orders of the other families, ranked by p-value, then the
   other acceptable orders up to their family maximum, ranked by p-value.
 
+## Trigger turn-on (online filter)
+
+Applies to the categories of cases where an online filter based on other objects than those of
+the analysis sculpts the m_jj spectrum (so far: L1S CaloJets, filter on standard L1T jets,
+`PassFilterDijetEt30`); not to the L1T-jet cases. Switched on with `TURNON_DATA` in `run_all.sh`.
+
+- Per category (signal region), the efficiency of the filter is numerator / denominator: the
+  denominator is the category's m_jj histogram of the trigger-efficiency file, the numerator the
+  histogram of the same name with the filter tag (`TURNON_TAG`) added.
+- The efficiency is fitted with the same function for every category of a case:
+  plateau × ½(1 + erf((m − μ)/σ)), binomial maximum likelihood, in a configurable range
+  (defaults in `run_all.sh`: 130–500 GeV, starting at or below the lower edge of the background
+  fit range; above its upper edge the turn-on is extrapolated, on its plateau). The erf is
+  parametrised as Φ(a + b (m − m0)/scale) (Φ the normal cumulative distribution, m0 a reference
+  mass, scale the half-width of the range): the same curve, but well-conditioned when only the
+  tail of the turn-on is in the range (μ and σ, derived from a and b, are reported). A turn-on fit
+  is acceptable if it converged (status 0) with a positive-definite covariance (status 3), the
+  plateau inside (0, 1) and b > 0 (a rising turn-on); its p-value is reported, not cut on. A
+  failed turn-on fit fails the analysis case.
+- Background model = turn-on × original background function (any of the families); the plateau
+  is absorbed by the background yield. In the background fits outside Combine (F-tests, function
+  selection, the fit-range scan), the turn-on parameters are fixed to the values of the
+  efficiency fit.
+- In the datacards, the turn-on parameters (a, b) get Gaussian nuisance parameters sized by the
+  efficiency-fit uncertainties: two unit-Gaussian nuisances per category, along the eigenvectors
+  of the covariance of (a, b) (plateau profiled; m0 is chosen where a and b are uncorrelated). Every category is
+  independent: no correlation of the turn-on parameters across categories.
+
 ## Signal model
 
 - Signal fits: weighted templates with SumW2 errors by default; the MC-counts approach
@@ -60,15 +88,16 @@ code, the tests and this file. How the workflow implements them is described in
 ## When an analysis case fails
 
 A case fails if any category has no passing background function at the highest allowed lower
-edge, or if any signal fit fails in any category. Categories are never dropped: a failing case
+edge, if any signal fit fails in any category, or (with the trigger turn-on) if any turn-on fit
+fails. Categories are never dropped: a failing case
 needs another categorisation.
 
 ## Statistical tests (CMS Combine)
 
 - One datacard per category; data, background model and signal are all taken from the workspace.
 - All statistical tests use the combination of all categories of the case: background
-  parameters, yields and function indices uncorrelated across categories; only the signal
-  strength of a given signal is common to all of them.
+  parameters, yields, function indices and turn-on nuisances uncorrelated across categories;
+  only the signal strength of a given signal is common to all of them.
 - Expected limits: 95% CL upper limits on r, asymptotic CLs, blind (Asimov data of the
   background-only hypothesis), discrete profiling of the background function.
 - Bias tests: toys with injected signal strengths per signal mass, generated from the default

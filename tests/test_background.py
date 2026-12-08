@@ -422,8 +422,8 @@ def test_parameter_at_limit_is_reported_after_the_last_attempt(ROOT, fit_range, 
     h = asimov(ROOT, fit_range, integrate=True, name="asimov_lim")
     orig = B.start_values
 
-    def shifted(name, hist, m0):
-        p, mu = orig(name, hist, m0)
+    def shifted(name, hist, m0, **kw):
+        p, mu = orig(name, hist, m0, **kw)
         M, _ = B.decorrelated_basis(name, hist, mu, m0)
         return p + M @ np.full(len(p), 3.0), mu
 

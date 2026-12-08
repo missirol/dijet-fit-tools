@@ -355,16 +355,17 @@ def _nelder_mead(f, u0, step=0.5, max_eval=400, tol=1e-6):
     return pts[i], vals[i]
 
 
-def start_values_nonlinear(name, hist):
+def start_values_nonlinear(name, hist, log_eff=None):
     """Maximum-likelihood estimate of p (numpy) for a non-linear function, used as the starting
     point. The parameters that enter non-linearly (theta, 1-3 of them) are searched with the
     others profiled: for fixed theta the model is a Poisson GLM, solved exactly (IRLS). A grid
     over theta gives the starting points of Nelder-Mead minimisations of the profiled deviance
     (in asinh(theta / scale)); the best results are refined by a full Poisson fit of all
-    parameters. Returns (p, expected counts per bin at the solution)."""
+    parameters. log_eff: ln of a fixed efficiency factor per bin (the trigger turn-on), or None.
+    Returns (p, expected counts per bin at the solution)."""
     lo, hi, n = hist_arrays(hist)
     mc, w = 0.5 * (lo + hi), hi - lo
-    x, off_w = mc / SQRTS, np.log(w)
+    x, off_w = mc / SQRTS, np.log(w) + (0.0 if log_eff is None else np.asarray(log_eff, float))
     grid, proj = _projection(name)
     scale = _theta_scales(name)
     cache = {}
@@ -500,7 +501,7 @@ def hist_arrays(hist):
     return lo, hi, n
 
 
-def start_values(name, hist, m0, max_iter=100):
+def start_values(name, hist, m0, max_iter=100, log_eff=None):
     """Maximum-likelihood estimate of the shape parameters, used as starting values.
 
     The binned model  nu_i = w_i * exp(c0 + sum_k p_k T_k(m_i))  is a Poisson generalised
@@ -508,13 +509,15 @@ def start_values(name, hist, m0, max_iter=100):
     iteratively reweighted least squares. It is very close to the minimum of the RooFit extended
     binned likelihood (where c0 is traded for the yield and the pdf integral; the two differ
     only by the bin-centre vs integral normalisation), so Minuit starts next to the minimum.
+    log_eff: ln of a fixed efficiency factor per bin (the trigger turn-on, nu_i is multiplied by
+    it), or None.
     Returns (p_1..p_k, expected counts per bin at the solution).
     """
     lo, hi, n = hist_arrays(hist)
     mc, w = 0.5 * (lo + hi), hi - lo
     T = term_defs(m0)
     X = np.column_stack([np.ones(len(n))] + [T[t][0](mc) for t in terms_of(name)])
-    off = np.log(w)
+    off = np.log(w) + (0.0 if log_eff is None else np.asarray(log_eff, float))
     c, _ = _irls(X, n, off, max_iter=max_iter)
     mu = np.exp(X @ c + off)
     return c[1:], mu
@@ -629,7 +632,15 @@ def expected_counts(ROOT, x, pdf, norm, lo, hi, integrate, npts=16):
     return norm * np.array(out)
 
 
-def fit_function(ROOT, name, hist, tag, strategy=1):
+def with_turnon(formula, first_index):
+    """The background formula multiplied by the trigger turn-on (dijetfit/turnon.py), whose
+    parameters a, b and constants m0, scale are the arguments @first_index .. @(first_index + 3)."""
+    from dijetfit.turnon import shape_expr
+    i = first_index
+    return f"{shape_expr('@0', f'@{i}', f'@{i + 1}', f'@{i + 2}', f'@{i + 3}')}*{formula}"
+
+
+def fit_function(ROOT, name, hist, tag, strategy=1, turnon=None):
     """Extended binned maximum-likelihood fit of function `name` to `hist` (whose axis is the
     fit range). Returns a dict with the results (python values) and the RooFit objects.
 
@@ -638,21 +649,31 @@ def fit_function(ROOT, name, hist, tag, strategy=1):
     add up to the fitted yield. With wider bins (rebinned categories) the pdf is integrated over
     each bin: RooFit's default binned likelihood (bin-centre density, but total yield from the
     exact integral) is then biased at the level of many standard deviations for these sample
-    sizes."""
+    sizes.
+
+    turnon: dict(a=, b=, m0=, scale=) of a trigger turn-on (dijetfit/turnon.py) that multiplies
+    the function, fixed (RooConstVar arguments after the per-fit constants), or None."""
     lo, hi, n = hist_arrays(hist)
     xmin, xmax = float(lo[0]), float(hi[-1])
+    log_eff = None
+    if turnon is not None:
+        from dijetfit.turnon import shape
+        with np.errstate(divide="ignore"):
+            log_eff = np.log(shape(0.5 * (lo + hi), turnon["a"], turnon["b"], turnon["m0"], turnon["scale"]))
+        if not np.all(np.isfinite(log_eff)):
+            raise ValueError("the trigger turn-on vanishes in the fit range")
     edges = list(lo) + [xmax]
 
     x = ROOT.RooRealVar(f"mjj_{tag}", "m_{jj} [GeV]", xmin, xmax)
     x.setBinning(ROOT.RooBinning(len(edges) - 1, np.array(edges, dtype="d")))
     m0 = reference_mass(xmin, xmax)
     if is_loglinear(name):
-        pvals, mu = start_values(name, hist, m0)
+        pvals, mu = start_values(name, hist, m0, log_eff=log_eff)
         M, centre = decorrelated_basis(name, hist, mu, m0)
         qvals = np.linalg.solve(M, pvals)  # p = M q
         offset = np.zeros(len(pvals))
     else:
-        pvals, mu = start_values_nonlinear(name, hist)
+        pvals, mu = start_values_nonlinear(name, hist, log_eff=log_eff)
         M = decorrelated_nonlinear(name, hist, pvals, mu)
         centre = offset = pvals  # p = p_start + M q
         qvals = np.zeros(len(pvals))
@@ -665,6 +686,11 @@ def fit_function(ROOT, name, hist, tag, strategy=1):
         params.append(p)
         arglist.add(p)
     consts = add_constants(ROOT, arglist, constants, f"{name}_c", tag)
+    if turnon is not None:
+        formula = with_turnon(formula, 1 + len(qvals) + len(constants))
+        for k in ("a", "b", "m0", "scale"):
+            consts.append(ROOT.RooConstVar(f"{name}_turnon_{k}_{tag}", "", float(turnon[k])))
+            arglist.add(consts[-1])
     pdf = make_pdf(ROOT, f"{name}_{tag}", name, arglist, formula, bin_sum_nbins(lo, hi))
     ntot = float(n.sum())
     norm = ROOT.RooRealVar(f"{name}_{tag}_norm", "N_{bkg}", ntot, NORM_RANGE[0] * ntot, NORM_RANGE[1] * ntot)
@@ -732,6 +758,7 @@ def fit_function(ROOT, name, hist, tag, strategy=1):
         norm=dict(value=norm.getVal(), error=norm.getError()),
         expected=nu.tolist(), curve=(xs.tolist(), curve), bin_integration=integrate,
         formula=formula, constants=constants,
+        turnon=None if turnon is None else {k: float(turnon[k]) for k in ("a", "b", "m0", "scale")},
         basis=dict(kind="loglinear" if is_loglinear(name) else "nonlinear", terms=terms_of(name),
                    m0=m0, M=M.tolist(), centre=np.asarray(centre).tolist()),
         params_original=original_params(M, params, res, offset),

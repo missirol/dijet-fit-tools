@@ -10,6 +10,10 @@ objects described in docs/OUTPUT_FORMAT.md (CMS Combine conventions):
   bkg_CAT, bkg_CAT_norm        RooMultiPdf of the passing background functions, and yield
   pdfindex_CAT                 RooCategory selecting the background function
   bkg_CAT_<func>               the individual background pdfs
+  turnon_CAT_e1, turnon_CAT_e2 nuisance parameters of the trigger turn-on (if the background
+                               fits used one; constrained in the datacards), and
+  turnon_CAT_a, turnon_CAT_b   the turn-on parameters as functions of them, and the constants
+  turnon_CAT_m0, turnon_CAT_scale   (turn-on = Phi(a + b (m - m0) / scale), dijetfit/turnon.py)
 After writing, the file is re-opened and checked: the signal parameters and yields in the
 workspace must reproduce the parametrisation at the mass points, and the background pdfs the
 fitted chi2 values. The deviation of the parametrised yield from the fitted yields (zero for
@@ -38,6 +42,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dijetfit import background as B  # noqa: E402
 from dijetfit import interp  # noqa: E402
+from dijetfit import turnon as T  # noqa: E402
 from dijetfit.common import (DATA_NAME, SIGNAL_PROCESS, capture_output, count_messages,  # noqa: E402
                              message_summary, read_json, setup_root, write_json)
 from dijetfit.histtools import window_hist  # noqa: E402
@@ -151,6 +156,33 @@ def main():
                 f"pdfindex_{c}", "background function index: "
                 + ", ".join(f"{i}={f}" for i, f in enumerate(cb["passing"])))
             bnames = []
+            ton_args, ton_summary = [], None
+            if cb.get("turnon"):
+                # trigger turn-on Phi(a + b (m - m0) / scale): (a, b) = fit + sum_j basis[:, j] theta_j,
+                # theta_j unit Gaussian (param lines in the datacards); theta = 0 reproduces the
+                # background fits; m0, scale constants
+                thetas = ROOT.RooArgList()
+                for nm in T.nuisance_names(c):
+                    th = ROOT.RooRealVar(nm, f"turn-on nuisance, {c}", 0.0, -T.NUISANCE_RANGE, T.NUISANCE_RANGE)
+                    thetas.add(th)
+                    keep.append(th)
+                forms = T.param_formulas(c, cb["turnon"])
+                for k in T.SHAPE_PARAMS:
+                    nm, expr = forms[k]
+                    fvar = ROOT.RooFormulaVar(nm, f"turn-on {k}, {c}", expr, thetas)
+                    ton_args.append(fvar)
+                    keep.append(fvar)
+                for k in T.CONSTANTS:
+                    cvar = ROOT.RooConstVar(T.param_names(c)[k], f"turn-on {k}, {c}", float(cb["turnon"][k]))
+                    ton_args.append(cvar)
+                    keep.append(cvar)
+                keep.append(thetas)
+                ton_summary = dict(nuisances=T.nuisance_names(c), params=T.param_names(c),
+                                   values={k: cb["turnon"]["params"][k]["value"] for k in T.SHAPE_PARAMS},
+                                   errors={k: cb["turnon"]["params"][k]["error"] for k in T.SHAPE_PARAMS},
+                                   constants={k: cb["turnon"][k] for k in T.CONSTANTS},
+                                   derived=cb["turnon"]["derived"],
+                                   nuisance_basis=cb["turnon"]["nuisance_basis"])
             for i, func in enumerate(cb["passing"]):
                 fr = cb["fits"][func]
                 arglist = ROOT.RooArgList(x)
@@ -163,6 +195,14 @@ def main():
                     keep.append(v)
                 # per-fit constants of the formula (decorrelation matrix, centres, M0)
                 keep += B.add_constants(ROOT, arglist, fr.get("constants"), f"{func}_c", c)
+                if fr.get("turnon") is not None:  # the turn-on parameters follow the constants
+                    if not ton_args:
+                        sys.exit(f"ERROR: {c}: {func} was fitted with a turn-on, but the category "
+                                 "has no turn-on information")
+                    for a in ton_args:
+                        arglist.add(a)
+                elif ton_args:
+                    sys.exit(f"ERROR: {c}: {func} was fitted without the category's turn-on")
                 # normalised by the sum over the bin centres, as in the fits (see B.make_pdf)
                 pdf = B.make_pdf(ROOT, f"bkg_{c}_{func}", func, arglist, fr["formula"], nbins)
                 pdfs.add(pdf)
@@ -194,7 +234,8 @@ def main():
                                 norm=f"bkg_{c}_norm", index=f"pdfindex_{c}",
                                 functions={f: f"bkg_{c}_{f}" for f in bnames},
                                 index_to_function={i: f for i, f in enumerate(bnames)},
-                                default=default_fn, default_index=bnames.index(default_fn)))
+                                default=default_fn, default_index=bnames.index(default_fn)),
+                turnon=ton_summary)
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         w.writeToFile(str(args.output), True)
     nwarn, nerr = count_messages(log["text"])
