@@ -18,7 +18,8 @@ def pull_values(contents, errors, expected):
 
 
 def fit_plot(ROOT, path_stem, formats, hist, expected, curve, labels, logy=False,
-             data_label="data", fit_label="fit", curve_color=None):
+             data_label="data", fit_label="fit", curve_color=None, ytitle=None,
+             yrange=None):
     """Draw `hist` (with its bin errors) and the fit.
 
     expected : list of fitted expectations per bin (same binning as `hist`); the pulls are
@@ -27,6 +28,8 @@ def fit_plot(ROOT, path_stem, formats, hist, expected, curve, labels, logy=False
                to events per bin for the *typical* bin width when all bins have the same
                width, otherwise the histogram is drawn as events / GeV.
     labels   : lines of text for the information box.
+    ytitle   : title of the y axis (default: events per bin width, or per GeV).
+    yrange   : (min, max) of the y axis of the upper pad (default: from the data).
     """
     nb = hist.GetNbinsX()
     widths = [hist.GetXaxis().GetBinWidth(i) for i in range(1, nb + 1)]
@@ -35,10 +38,10 @@ def fit_plot(ROOT, path_stem, formats, hist, expected, curve, labels, logy=False
     hdraw.SetDirectory(0)
     if uniform:
         scale = widths[0]
-        ytitle = f"Events / {widths[0]:g} GeV"
+        ytitle_default = f"Events / {widths[0]:g} GeV"
     else:
         scale = 1.0
-        ytitle = "Events / GeV"
+        ytitle_default = "Events / GeV"
         for i in range(1, nb + 1):
             hdraw.SetBinContent(i, hist.GetBinContent(i) / widths[i - 1])
             hdraw.SetBinError(i, hist.GetBinError(i) / widths[i - 1])
@@ -72,7 +75,7 @@ def fit_plot(ROOT, path_stem, formats, hist, expected, curve, labels, logy=False
     hdraw.SetMarkerStyle(20)
     hdraw.SetMarkerSize(0.5 if nb > 100 else 0.8)
     hdraw.SetLineColor(ROOT.kBlack)
-    hdraw.GetYaxis().SetTitle(ytitle)
+    hdraw.GetYaxis().SetTitle(ytitle_default if ytitle is None else ytitle)
     hdraw.GetYaxis().SetTitleSize(0.05)
     hdraw.GetYaxis().SetLabelSize(0.045)
     hdraw.GetYaxis().SetTitleOffset(1.35)
@@ -84,6 +87,9 @@ def fit_plot(ROOT, path_stem, formats, hist, expected, curve, labels, logy=False
     else:
         hdraw.SetMinimum(0)
         hdraw.SetMaximum(1.8 * hdraw.GetMaximum())
+    if yrange is not None:
+        hdraw.SetMinimum(yrange[0])
+        hdraw.SetMaximum(yrange[1])
     hdraw.Draw("E1 X0")
     g.SetLineColor(curve_color or ROOT.kRed + 1)
     g.SetLineWidth(2)

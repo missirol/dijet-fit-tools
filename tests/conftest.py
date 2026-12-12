@@ -2,6 +2,8 @@
     pytest [--fit-xmin 150] [--fit-xmax 600]
 The fit range used by the tests is configurable (default 150-600 GeV); it has to lie inside
 the synthetic histogram range (tests/synthetic.py, HIST_RANGE)."""
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -10,6 +12,23 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tests"))
+
+
+# the settings of run_all.sh (environment variables); their defaults are defined only there
+RUN_ALL_SETTINGS = ("LUMI", "SIGNAL_LABEL", "XMIN", "XMAX", "SCAN_MAX", "SCAN_STEP", "MIN_DISTANCE",
+                    "REBIN_FACTORS", "SCAN_MAX_UNBINNED", "CATEGORIES", "EXCLUDE", "LIMIT_STEP",
+                    "FORMATS", "TURNON_DATA", "TURNON_TAG", "TURNON_XMIN", "TURNON_XMAX")
+
+
+def run_all_config(**env):
+    """The settings of run_all.sh (`run_all.sh --print-config`): its defaults, overridden by env.
+    Tests that call a script directly take the analysis settings from here, since the scripts
+    have no defaults for them."""
+    clean = {k: v for k, v in os.environ.items() if k not in RUN_ALL_SETTINGS}
+    p = subprocess.run([str(REPO / "run_all.sh"), "--print-config"], env=dict(clean, **env),
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    return dict(line.split("=", 1) for line in p.stdout.splitlines())
 
 
 def pytest_addoption(parser):

@@ -27,22 +27,29 @@ The settings are the environment variables of `run_all.sh` (see its header):
 |---|---|---|
 | `CATEGORIES` | regular expressions of the category histograms (first capture group = category name) | the 11 \|Δy\| slices of `run_all.sh` |
 | `EXCLUDE` | regular expressions of histograms to leave out | the inclusive \|Δy\| slice |
-| `XMIN`, `XMAX` | fit range [GeV]; the lower edge is raised in 5 GeV steps if needed | 150, 600 |
+| `XMIN`, `XMAX` | fit range [GeV]; the lower edge is raised in `SCAN_STEP` steps if needed | 150, 600 |
 | `SCAN_MAX` | highest lower edge allowed [GeV] | 200 |
 | `SCAN_STEP` | step of the scan of the lower edge [GeV] | 5 |
 | `MIN_DISTANCE` | signal masses closer than this to an edge of the fit range are dropped [GeV] | 10 |
 | `LUMI` | integrated luminosity [nb⁻¹] | 680000 |
 | `SIGNAL_LABEL` | description of the signal in the plots (e.g. `RS graviton`) | `signal` |
 | `LIMIT_STEP` | spacing of the mass grid of the expected limits [GeV] | 25 |
+| `TURNON_DATA` | trigger-efficiency file: model the online-filter turn-on in the background (L1S CaloJet cases) | empty (no turn-on) |
+| `TURNON_TAG` | string that the numerator (passing) histogram name adds to the category name | `PassFilterDijetEt30` |
+| `TURNON_XMIN`, `TURNON_XMAX` | range of the efficiency fit [GeV] (must start at or below `XMIN`) | 130, 500 |
+| `REBIN_FACTORS` | rebin factors tried in the scan (studies only: the workspace needs 1 GeV bins) | empty (no rebinning) |
+| `SCAN_MAX_UNBINNED` | with `REBIN_FACTORS`: highest lower edge tried before rebinning [GeV] | 190 |
+| `FORMATS` | plot formats | `png` (`run_all.sh` alone: `png pdf`) |
 
 and those of the bias test in `studies/run_case.sh` (`BIAS_MU`, `BIAS_NTOYS`, `BIAS_GENERATE`,
-`BIAS_MASSES`, `BIAS=0` to skip it; see its header).
+`BIAS_MASSES`, `BIAS_TOYS_PER_JOB`, `BIAS_JOBS`, `BIAS_SEED`, `BIAS=0` to skip it; see its
+header).
 
 ## Running
 
 ```
 CATEGORIES='(L1SCaloJet_Std_Opt1dRap\d+p\d+to\d+p\d+dPhi\d+p\d+to\d+p\d+)_J1J2_mass' EXCLUDE="" \
-XMIN=170 XMAX=600 setup/envrun.sh studies/run_case.sh out/opt1 \
+XMIN=170 XMAX=600 setup/envrun.sh studies/run_case.sh output/opt1 \
   DATA.root SIGNAL_M200_*.root SIGNAL_M300_*.root SIGNAL_M400_*.root SIGNAL_M500_*.root
 ```
 
@@ -51,6 +58,9 @@ runs the workflow (`run_all.sh`, steps 1–7 including the expected limits) and 
 the envelope and with the generating function fixed). With about 10 categories this takes about
 an hour on 4 CPUs; toys from every alternate function (`BIAS_GENERATE="alt1 alt2 alt3 alt4 alt5"`)
 or more toys multiply the time.
+
+The individual commands behind it (to reproduce a case by hand, or rerun one step) are in
+[docs/REPRODUCE.md](../../docs/REPRODUCE.md).
 
 The same command continues an interrupted run (finished parts are skipped, the bias test resumes
 from its finished Combine jobs). The configuration (code version, input files, all settings) is
@@ -64,6 +74,8 @@ command repeats only the failed parts.
 - `2_fit_background.log` / `background/background_summary.md`: the lower edge selected by the
   scan (and the categories that forced it up), the passing functions and the default per
   category. The case fails if a category has no passing function at the highest allowed edge.
+- `turnon/turnon_summary.md` (with `TURNON_DATA`): the efficiency fits per category (every one
+  must pass), the parameters (and the derived μ, σ) and the p-values.
 - `signal/signal_summary.md`: the signal fits (every one must pass) and the masses kept.
 - `limits/limits_summary.md`, `limits/expected_limits.png`: the expected limits.
 - `bias/bias_summary.md`: the bias of the envelope and of the fixed-function fits (|bias| > 0.5 is

@@ -9,7 +9,10 @@ writes, for every category CAT, a datacard taking everything from that workspace
   pdfindex_CAT discrete      the background function index is profiled (discrete profiling)
 The signal process has the same name in all categories, so the signal strength r is common to
 all of them; the background parameters and yields are separate objects per category, i.e.
-uncorrelated. No systematic uncertainties are included.
+uncorrelated. If the background model includes a trigger turn-on, its two nuisance parameters
+per category (turnon_CAT_e1, turnon_CAT_e2; see dijetfit/turnon.py) get unit Gaussian
+constraints ('param 0 1'), uncorrelated across categories. No other systematic uncertainties are
+included.
 
 The cards are then combined with combineCards.py (the category names are kept as bin names)
 and converted with text2workspace.py into the workspace used by the statistical tests. The
@@ -146,7 +149,9 @@ def main():
     cards = {}
     for c in cats:
         card = outdir / f"datacard_{c}.txt"
-        card.write_text(C.datacard_text(c, rel_ws, summary.get("workspace", "w")))
+        ton = summary["categories"][c].get("turnon") or {}
+        card.write_text(C.datacard_text(c, rel_ws, summary.get("workspace", "w"),
+                                        gaussian_params=ton.get("nuisances", ())))
         cards[c] = card.name
     print(f"Written {len(cards)} datacards in {outdir}")
 
@@ -159,7 +164,9 @@ def main():
         meta["categories"][c] = dict(index=b["index"], default_index=b["default_index"],
                                      index_to_function=b["index_to_function"],
                                      masses=summary["categories"][c]["signal"]["masses"],
-                                     n_data=summary["categories"][c]["n_data"])
+                                     n_data=summary["categories"][c]["n_data"],
+                                     turnon_nuisances=(summary["categories"][c].get("turnon") or {})
+                                     .get("nuisances", []))
     log = outdir / "combine_commands.log"
     log.write_text("")
     if not args.no_text2workspace:

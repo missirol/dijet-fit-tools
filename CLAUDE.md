@@ -9,6 +9,11 @@ category, a RooWorkspace and Combine datacards, expected limits and bias tests.
   change them only when the user asks, together with the code, the tests and that file.
 - [docs/OUTPUT_FORMAT.md](docs/OUTPUT_FORMAT.md): the final output format; keep it up to date.
 - [studies/cases/README.md](studies/cases/README.md): how to configure and run an analysis case.
+- [docs/REPRODUCE.md](docs/REPRODUCE.md): the individual commands of a case (steps 1–8), to
+  reproduce or partly rerun it by hand; keep it in sync with `run_all.sh` and `studies/run_case.sh`.
+- Settings of a case have their defaults only in `run_all.sh` and `studies/run_case.sh` (bias
+  test): the scripts require them, with no argparse default (`tests/test_drivers.py`,
+  `CASE_OPTIONS`); add new settings the same way.
 - The repository holds the code, the instructions to run it and the analysis criteria behind
   it, **not the results of analysis cases**: report results to the user (and as PR comments
   when asked), do not commit them.
@@ -72,6 +77,12 @@ category, a RooWorkspace and Combine datacards, expected limits and bias tests.
 - With the envelope, uncertainties on r need `--robustFit 1`; Hesse/Minos errors are wrong (the
   function index changes during the error scan).
 - Expected limits with the envelope can differ by about 1% between identical runs.
+- Combine 11.1.0 `-M FitDiagnostics` segfaults (in `RooAddition::doEval`, any `--nllbackend`)
+  on workspaces with `param` nuisances (the trigger turn-on); MultiDimFit, GenerateOnly and
+  AsymptoticLimits work. `bias_test.py` measures σ_r with `MultiDimFit --algo singles`.
+- MultiDimFit `--algo singles` in an r range much wider than σ_r (e.g. ±20 with σ_r ≈ 0.03) can
+  fail or report an error equal to the distance to the range edge ("No valid high-error
+  found"); `bias_test.py` then retries narrower ranges (`ASIMOV_R_RANGES`).
 - Combine prints stale "best fit" values after a failed fit; count fits from the output trees
   (as `bias_test.py` does), not from the printout.
 - Input files have non-histogram keys (e.g. `TNamed`); check the class before reading a key as

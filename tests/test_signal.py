@@ -249,3 +249,22 @@ def test_fit_plot_writes_files(ROOT, tmp_path):
              ([0.0, 3.0], [12.0, 14.0]), ["label"])
     assert (tmp_path / "p.png").stat().st_size > 1000
     assert (tmp_path / "p.pdf").stat().st_size > 1000
+
+
+def test_fit_plot_has_a_pull_sub_pad(ROOT, tmp_path):
+    """Every fit plot has a pull sub-pad with (data - fit) / data error per bin (0 where the bin
+    has no error)."""
+    edges = [0.0, 1.0, 2.0, 3.0, 4.0]
+    h = make_th1(ROOT, "pullplot", edges, [10.0, 20.0, 15.0, 0.0])
+    h.SetBinError(4, 0.0)
+    expected = [11.0, 19.0, 12.0, 1.0]
+    fit_plot(ROOT, str(tmp_path / "p"), ["root"], h, expected, ([0.0, 4.0], [12.0, 14.0]), ["label"])
+    f = ROOT.TFile.Open(str(tmp_path / "p.root"))
+    c = f.Get("c_pullplot")
+    pads = {p.GetName(): p for p in c.GetListOfPrimitives() if p.InheritsFrom("TPad")}
+    assert set(pads) == {"top", "bot"}
+    assert pads["bot"].GetYlowNDC() == pytest.approx(0) and pads["bot"].GetHNDC() < pads["top"].GetHNDC()
+    pull = [p for p in pads["bot"].GetListOfPrimitives() if p.GetName() == "pullplot_pull"][0]
+    want = [(h.GetBinContent(i) - expected[i - 1]) / h.GetBinError(i) for i in range(1, 4)] + [0.0]
+    assert [pull.GetBinContent(i) for i in range(1, 5)] == pytest.approx(want)
+    f.Close()

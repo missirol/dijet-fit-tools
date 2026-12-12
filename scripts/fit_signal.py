@@ -18,8 +18,8 @@ for uniformly weighted templates (the normal case), of a Neyman chi2 with the bi
 otherwise.
 
 Mass points outside the fit range or too close to its edges are dropped: a mass M is used only
-if XMIN + D <= M <= XMAX - D, with D = --min-distance (default 10 GeV); e.g. with the default
-distance, M = 200 GeV is dropped when XMIN > 190 GeV.
+if XMIN + D <= M <= XMAX - D, with D = --min-distance (required; MIN_DISTANCE of run_all.sh,
+default 10 GeV); e.g. with D = 10 GeV, M = 200 GeV is dropped when XMIN > 190 GeV.
 
 Outputs (in --outdir):
   signal_fits.json    fit results per category and mass
@@ -56,9 +56,9 @@ def main():
                     help="background_fits.json (fit range and binning per category)")
     ap.add_argument("-o", "--outdir", default="output/signal")
     ap.add_argument("--categories", nargs="*")
-    ap.add_argument("--min-distance", type=float, default=10.0,
+    ap.add_argument("--min-distance", type=float, required=True,
                     help="drop masses M closer than this to either edge of the fit range, or "
-                         "outside it [GeV] (default: 10)")
+                         "outside it [GeV] (MIN_DISTANCE)")
     ap.add_argument("--weights", choices=S.WEIGHT_MODES, default="sumw2",
                     help="treatment of the weighted templates: fit the weighted template with "
                          "SumW2Error (sumw2, default), fit the MC counts and scale the yield "

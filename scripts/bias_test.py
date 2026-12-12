@@ -6,7 +6,9 @@ For every signal mass M and injected signal strength mu, Combine generates pseud
 make_datacards.py: background = the functions selected by the index (by default the default
 function of every category, with the parameters of the fit to data stored in the workspace),
 signal = mu x the signal model for sigma = 1 nb at M. The background parameters and yields are
-free and uncorrelated across the categories; r is common to all categories.
+free and uncorrelated across the categories; with a trigger turn-on, its nuisances are at their
+nominal values in the generation (--toysNoSystematics) and Gaussian-constrained in the fits;
+r is common to all categories.
 
 Every toy is fitted with signal + background, r floating:
   envelope  the background function is profiled (RooMultiPdf, discrete profiling, Combine's
@@ -25,16 +27,20 @@ by sqrt(1 + b^2) - 1, i.e. 1% for b = 0.14 (a stricter threshold used in some an
 68.3% (b = 0), 67.8% (0.14), 62.5% (0.5).
 
 With --pull-toys K, the first K toys of each point are also fitted with uncertainties
-(FitDiagnostics --robustFit 1, envelope; ~1 minute per toy): pull = (r_fit - mu) / sigma, with
+(FitDiagnostics --robustFit 1, envelope; ~1 minute per toy; FitDiagnostics of Combine 11.1.0
+crashes on workspaces with Gaussian-constrained nuisances such as a trigger turn-on): pull = (r_fit - mu) / sigma, with
 the uncertainty on the side of the injected value. The default Hesse/Minos errors are not usable
 with the envelope (the function index changes during the error scan).
 
 The expected uncertainty sigma_r at each mass (Asimov data, mu = 1, envelope, --robustFit) is
-measured first; the range of r in the fits is mu +- R_RANGE_SIGMAS x sigma_r.
+measured first (MultiDimFit --algo singles, in the r ranges of ASIMOV_R_RANGES in turn until the
+fit and both uncertainties are valid, i.e. positive and inside the range); the range of r in the
+fits is mu +- R_RANGE_SIGMAS x sigma_r.
 
 Outputs (in --outdir):
   bias_results.json     per point: settings, per-toy results, summary statistics (with
-                        `above_threshold`); `points_above_threshold`: the points with a warning
+                        `above_threshold`); `points_above_threshold`: the points with a warning;
+                        `asimov`: per mass, r, err_lo, err_hi, sigma and the r range used (r_range)
   bias_summary.md       tables, and the list of points above the threshold
   plots/rfit_<gen>_<fit>_M<M>_mu<mu>.png   distribution of r_fit with a Gaussian fit
   plots/pull_<gen>_M<M>_mu<mu>.png         pull distributions (with --pull-toys)
@@ -66,6 +72,8 @@ from dijetfit.common import read_json, setup_root, write_json  # noqa: E402
 from dijetfit.plotting import fit_plot  # noqa: E402
 
 R_RANGE_SIGMAS = 20.0
+# r ranges of the Asimov fit for sigma_r, tried in turn (around the injected mu = 1)
+ASIMOV_R_RANGES = ((-20, 20), (-4, 6), (-1, 3), (0.5, 1.5))
 BIAS_THRESHOLD = 0.5  # default of --bias-threshold (warning, not a failure)
 
 
@@ -93,6 +101,24 @@ def gen_indices(meta, gen):
             k = int(re.fullmatch(r"alt(\d+)", gen).group(1))
             out[c] = k if k < n else v["default_index"]
     return out
+
+
+def asimov_result(text, rmin, rmax):
+    """(problem, result) of an Asimov fit from its MultiDimFit --algo singles output: result
+    dict(r, err_lo, err_hi, sigma), or None with the reason. An uncertainty that is not positive
+    or reaches the edge of the r range [rmin, rmax] (a failed error scan) is not valid."""
+    m = re.findall(r"^\s*r\s*:\s*([-+0-9.eE]+)\s+-([0-9.eE+]+)/\+([0-9.eE+]+)", text, re.M)
+    if not m or "MultiDimFit failed" in text:
+        return "no fit result", None
+    r, lo, hi = map(float, m[-1])
+    tol = 1e-3 * (rmax - rmin)
+    if not all(math.isfinite(v) for v in (r, lo, hi)) or lo <= 0 or hi <= 0:
+        # a failed error scan (e.g. -0/+0) would collapse the r range of every toy fit
+        return f"no valid uncertainty (r = {r}, -{lo}/+{hi})", None
+    if "No valid" in text or r - lo <= rmin + tol or r + hi >= rmax - tol:
+        # an error that reaches the edge of the range would widen the r range of the toy fits
+        return f"uncertainty reaches the edge of the range (r = {r}, -{lo}/+{hi})", None
+    return "", dict(r=r, err_lo=lo, err_hi=hi, sigma=0.5 * (lo + hi))
 
 
 def read_tree(ROOT, path, tree, columns):
@@ -152,12 +178,18 @@ class Runner:
 
     def asimov_sigma(self, mass):
         d = self.work / f"asimov_M{mass}"
-        cmd = ["-M", "FitDiagnostics", self.ws, "-m", mass, "-t", "-1", "--expectSignal", 1,
-               "--toysNoSystematics", "--rMin", -20, "--rMax", 20, "--robustFit", 1,
-               "--skipBOnlyFit", *C.DISCRETE_PROFILING_OPTIONS, "-n", ".asimov"]
+        # MultiDimFit --algo singles, not FitDiagnostics: FitDiagnostics (Combine 11.1.0) crashes
+        # on workspaces with Gaussian-constrained nuisances (e.g. a trigger turn-on).
+        # The fit is tried in the r ranges of ASIMOV_R_RANGES in turn, until one gives a valid
+        # result: with large data sets sigma_r is much smaller than the widest range, and the fit
+        # or its error scan can then fail (no result, or an error reaching the edge of the range).
+        cmds = [["-M", "MultiDimFit", self.ws, "-m", mass, "-t", "-1", "--expectSignal", 1,
+                 "--toysNoSystematics", "--rMin", lo, "--rMax", hi, "--algo", "singles",
+                 "--robustFit", 1, *C.DISCRETE_PROFILING_OPTIONS, "-n", ".asimov"]
+                for lo, hi in ASIMOV_R_RANGES]
         # the settings include the exact Combine commands, so that a job is reused only if it was
         # run with the same options
-        settings = self._settings(kind="asimov", mass=mass, commands=[list(map(str, cmd))])
+        settings = self._settings(kind="asimov", mass=mass, commands=[list(map(str, c)) for c in cmds])
         done = self._reuse(d, settings)
         if done is not None:
             return done
@@ -165,17 +197,21 @@ class Runner:
         (d / "done.json").unlink(missing_ok=True)
         log = d / "combine.log"
         log.write_text("")
-        self.combine(cmd, d, log)
-        m = re.findall(r"Best fit r: ([-0-9.eE+]+)\s+-([0-9.eE+]+)/\+([0-9.eE+]+)", log.read_text())
-        if not m:
-            raise RuntimeError(f"no Asimov fit result in {log}")
-        r, lo, hi = map(float, m[-1])
-        if not all(math.isfinite(v) for v in (r, lo, hi)) or lo <= 0 or hi <= 0:
-            # a failed error scan (e.g. -0/+0) would collapse the r range of every toy fit
-            raise RuntimeError(f"Asimov fit without a valid uncertainty on r (r = {r}, -{lo}/+{hi}) in {log}")
-        res = dict(r=r, err_lo=lo, err_hi=hi, sigma=0.5 * (lo + hi))
-        self._finish(d, settings, res)
-        return res
+        problems = []
+        for (rmin, rmax), cmd in zip(ASIMOV_R_RANGES, cmds):
+            n0 = len(log.read_text())
+            try:
+                self.combine(cmd, d, log)
+            except RuntimeError as exc:  # e.g. a crash: try the next range
+                problems.append(f"r in [{rmin:g}, {rmax:g}]: {exc}")
+                continue
+            problem, res = asimov_result(log.read_text()[n0:], rmin, rmax)
+            if res is not None:
+                res["r_range"] = [rmin, rmax]
+                self._finish(d, settings, res)
+                return res
+            problems.append(f"r in [{rmin:g}, {rmax:g}]: {problem}")
+        raise RuntimeError(f"no valid Asimov fit result in {log} ({'; '.join(problems)})")
 
     def job(self, gen, mass, mu, j, ntoys, seed, rrange, pull_toys):
         """Generate ntoys toys and fit them; returns the per-toy results of this job."""
@@ -285,6 +321,32 @@ def summarise(values, mu, rrange):
     return out
 
 
+def above_threshold(bias_over_sigma, threshold):
+    """|bias| / sigma above the threshold: a warning (not a failure); never for an undefined bias."""
+    return bool(np.isfinite(bias_over_sigma) and abs(bias_over_sigma) > threshold)
+
+
+def binned_gauss_fit(ROOT, name, xtitle, v, lo, hi, nb=32):
+    """Histogram of the values v in [lo, hi] (nb bins) and a binned Poisson maximum-likelihood
+    Gaussian fit. The fit evaluates the function at the bin centres, so the fitted function is in
+    toys per bin: the expected toys of a bin are its integral over the bin / the bin width.
+    Returns (histogram, TF1, expected toys per bin)."""
+    h = ROOT.TH1D(f"h_{name}", f";{xtitle};toys", nb, lo, hi)
+    h.SetDirectory(0)
+    for x in v:
+        h.Fill(x)
+    for i in range(1, nb + 1):
+        h.SetBinError(i, math.sqrt(h.GetBinContent(i)))
+    m, s = float(np.mean(v)), float(np.std(v, ddof=1)) or 1.0
+    f = ROOT.TF1(f"g_{name}", "gausn", lo, hi)
+    w = (hi - lo) / nb
+    f.SetParameters(len(v) * w, m, s)
+    h.Fit(f, "QLN0")  # Poisson likelihood
+    expected = [f.Integral(h.GetXaxis().GetBinLowEdge(i), h.GetXaxis().GetBinUpEdge(i)) / w
+                for i in range(1, nb + 1)]
+    return h, f, expected
+
+
 def gauss_plot(ROOT, path, values, title, xtitle, labels, formats, center=None, width=None):
     """Histogram of `values` with a binned maximum-likelihood Gaussian fit (pull sub-pad)."""
     v = np.asarray(values, dtype=float)
@@ -292,20 +354,9 @@ def gauss_plot(ROOT, path, values, title, xtitle, labels, formats, center=None, 
         return None
     m, s = float(v.mean()), float(v.std(ddof=1)) or 1.0
     lo, hi = (m - 4 * s, m + 4 * s) if center is None else (center - 4 * width, center + 4 * width)
-    nb = 32
-    h = ROOT.TH1D(f"h_{Path(path).name}", f";{xtitle};toys", nb, lo, hi)
-    h.SetDirectory(0)
-    for x in v:
-        h.Fill(x)
-    for i in range(1, nb + 1):
-        h.SetBinError(i, math.sqrt(h.GetBinContent(i)))
-    f = ROOT.TF1(f"g_{Path(path).name}", "gausn", lo, hi)
-    f.SetParameters(len(v) * (hi - lo) / nb, m, s)
-    h.Fit(f, "QLN0")  # Poisson likelihood
-    norm, mean, sigma = f.GetParameter(0), f.GetParameter(1), f.GetParameter(2)
-    w = (hi - lo) / nb
-    expected = [f.Integral(h.GetXaxis().GetBinLowEdge(i), h.GetXaxis().GetBinUpEdge(i)) / w * w
-                for i in range(1, nb + 1)]
+    h, f, expected = binned_gauss_fit(ROOT, Path(path).name, xtitle, v, lo, hi)
+    mean, sigma = f.GetParameter(1), f.GetParameter(2)
+    w = h.GetXaxis().GetBinWidth(1)
     xs = np.linspace(lo, hi, 400)
     curve = (xs.tolist(), [f.Eval(x) / w for x in xs])
     labels = labels + [f"Gaussian fit: mean {mean:.3g} #pm {f.GetParError(1):.2g}",
@@ -370,15 +421,16 @@ def main():
     ap.add_argument("-o", "--outdir", default="output/bias")
     ap.add_argument("--masses", nargs="+", type=int,
                     help="signal masses (default: the signal mass points of the workspace)")
-    # defaults: the short bias test of studies/run_case.sh
-    ap.add_argument("--mu", nargs="+", type=float, default=[1.0],
-                    help="injected signal strengths (x sigma = 1 nb; default: 1)")
-    ap.add_argument("--ntoys", type=int, default=100, help="toys per point (default: 100)")
-    ap.add_argument("--toys-per-job", type=int, default=10, help="toys per Combine job (default: 10)")
+    # settings of the bias test: no defaults here, they are set in studies/run_case.sh only
+    ap.add_argument("--mu", nargs="+", type=float, required=True,
+                    help="injected signal strengths (x sigma = 1 nb; BIAS_MU)")
+    ap.add_argument("--ntoys", type=int, required=True, help="toys per point (BIAS_NTOYS)")
+    ap.add_argument("--toys-per-job", type=int, required=True,
+                    help="toys per Combine job; the seeds depend on it (BIAS_TOYS_PER_JOB)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
                     help="Combine processes in parallel (default: number of CPUs)")
-    ap.add_argument("--generate", nargs="+", default=["default"],
-                    help="generating background functions: 'default', 'altK' (the K-th "
+    ap.add_argument("--generate", nargs="+", required=True,
+                    help="generating background functions (BIAS_GENERATE): 'default', 'altK' (the K-th "
                          "alternate of every category, its default if it has fewer) and/or "
                          "'family-NAME' (the highest order of family NAME in every category, "
                          "its default if the family is not in the envelope)")
@@ -388,7 +440,7 @@ def main():
                     help="toys per point also fitted with uncertainties (--robustFit; slow)")
     ap.add_argument("--pull-mu", nargs="*", type=float,
                     help="signal strengths for which the pulls are computed (default: all)")
-    ap.add_argument("--seed", type=int, default=2000, help="random seed of the first job (default: 2000)")
+    ap.add_argument("--seed", type=int, required=True, help="random seed of the first job (BIAS_SEED)")
     ap.add_argument("--bias-threshold", type=float, default=BIAS_THRESHOLD,
                     help="|bias| (in units of sigma) above which a point is reported with a warning "
                          f"and highlighted; not a failure (default: {BIAS_THRESHOLD})")
@@ -411,6 +463,10 @@ def main():
     meta = read_json(meta_path)
     if not meta.get("combined_workspace"):
         sys.exit("ERROR: no combined workspace (make_datacards.py was run with --no-text2workspace)")
+    if args.pull_toys and any(v.get("turnon_nuisances") for v in meta["categories"].values()):
+        # FitDiagnostics (Combine 11.1.0) crashes on workspaces with Gaussian-constrained nuisances
+        sys.exit("ERROR: --pull-toys is not available with a trigger turn-on (FitDiagnostics crashes "
+                 "on workspaces with constrained nuisances)")
     masses = args.masses or sorted(set.intersection(
         *(set(v["masses"]) for v in meta["categories"].values())))
     lo_m, hi_m = meta["mass_range"]
@@ -563,8 +619,7 @@ def main():
                     s["fraction_same_function"] = float(np.mean(same))
                     s["chosen_functions"] = chosen
                 # |bias| above the threshold (in units of the spread of r_fit): a warning only
-                s["above_threshold"] = bool(np.isfinite(s["bias_over_sigma"])
-                                            and abs(s["bias_over_sigma"]) > BIAS_THRESHOLD)
+                s["above_threshold"] = above_threshold(s["bias_over_sigma"], BIAS_THRESHOLD)
                 if s["above_threshold"]:
                     print(f"  WARNING (bias): {gen} M{m} mu {mu:g} {mode}: bias / sigma = "
                           f"{s['bias_over_sigma']:+.3f}, above the threshold {BIAS_THRESHOLD}", flush=True)

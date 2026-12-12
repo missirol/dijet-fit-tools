@@ -36,6 +36,13 @@ starts again from no rebinning. --rebin fixes the rebinning of given categories 
 If a category has no passing function (with --scan: still at --scan-max), the script writes
 its outputs for inspection and stops with an error: every category of an analysis case needs at
 least one passing function; categories are never dropped (a different categorisation is needed).
+With --turnon (turnon_fits.json of fit_turnon.py), every function of a category is multiplied by
+the category's trigger turn-on, Phi(a + b (m - m0) / scale) = 0.5 * (1 + erf((m - mu) / sigma)),
+with a and b fixed to the values of the efficiency fit (m0 and scale are constants; see
+dijetfit/turnon.py); the turn-on fit range must start at or below the background fit range
+(above its upper edge, the turn-on is extrapolated). The turn-on parameters and their
+uncertainties are copied to the output.
+
 Rebinning merges consecutive bins starting from XMIN (the last bin may be narrower).
 Every decision is logged in the output JSON and in the summary.
 
@@ -50,7 +57,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dijetfit import background as B  # noqa: E402
-from dijetfit.common import DATA_NAME, category_labels, setup_root, write_json  # noqa: E402
+from dijetfit import turnon as T  # noqa: E402
+from dijetfit.common import DATA_NAME, category_labels, read_json, setup_root, write_json  # noqa: E402
 from dijetfit.histtools import bin_edges_in_window, binning_label, first_filled_edge, window_hist  # noqa: E402
 from dijetfit.plotting import fit_plot  # noqa: E402
 from dijetfit.scan import scan_fit_range  # noqa: E402
@@ -60,14 +68,14 @@ def list_categories(tfile):
     return sorted(k.GetName() for k in tfile.GetListOfKeys() if k.GetClassName().startswith("TDirectory"))
 
 
-def fit_category(ROOT, raw, cat, xmin, xmax, rebin, functions, sel):
+def fit_category(ROOT, raw, cat, xmin, xmax, rebin, functions, sel, turnon=None):
     """Fit all functions; returns (histogram, fits, passing) with passing = [default] +
     alternates, in this order (empty if no function is acceptable)."""
     h = window_hist(ROOT, raw, xmin, xmax, rebin, name=f"{cat}_data")
     fits = []
     for f in functions:
         try:
-            fits.append(B.fit_function(ROOT, f, h, cat))
+            fits.append(B.fit_function(ROOT, f, h, cat, turnon=turnon))
         except (ArithmeticError, ValueError, RuntimeError) as exc:
             # a numerical failure of one function (e.g. no valid starting point, a singular
             # matrix): that fit fails. Other exceptions (TypeError, KeyError, ...) are errors in
@@ -123,13 +131,16 @@ def main():
                          "'family-max': only the highest order of each family")
     ap.add_argument("--scan", action="store_true",
                     help="choose XMIN (and rebinning) automatically, starting from --xmin")
-    ap.add_argument("--scan-step", type=float, default=5.0, help="step of the scan [GeV] (default: 5)")
+    ap.add_argument("--scan-step", type=float, help="step of the scan (required with --scan) [GeV]")
     ap.add_argument("--scan-max-unbinned", type=float,
-                    help="with --rebin-factors: largest XMIN tried before rebinning [GeV] "
-                         "(default: --scan-max)")
+                    help="largest XMIN tried before rebinning [GeV] (required with --rebin-factors; "
+                         "without rebinning the scan goes up to --scan-max)")
     ap.add_argument("--scan-max", type=float, help="largest XMIN tried at all (required with --scan) [GeV]")
     ap.add_argument("--rebin-factors", type=int, nargs="*", default=[],
                     help="with --scan: rebin factors to try (default: none, i.e. no rebinning)")
+    ap.add_argument("--turnon", metavar="JSON",
+                    help="turnon_fits.json of fit_turnon.py: multiply every function by the "
+                         "category's trigger turn-on (parameters fixed)")
     ap.add_argument("--formats", nargs="+", default=["png", "pdf"])
     args = ap.parse_args()
 
@@ -139,8 +150,12 @@ def main():
         sys.exit(f"ERROR: empty fit range [{args.xmin:g}, {args.xmax:g}]")
     if args.scan and args.scan_max is None:
         sys.exit("ERROR: --scan needs --scan-max")
+    if args.scan and not (args.scan_step and args.scan_step > 0):
+        sys.exit("ERROR: --scan needs a positive --scan-step")
+    if args.rebin_factors and args.scan_max_unbinned is None:
+        sys.exit("ERROR: --rebin-factors needs --scan-max-unbinned")
     if args.scan and args.scan_max_unbinned is None:
-        args.scan_max_unbinned = args.scan_max
+        args.scan_max_unbinned = args.scan_max  # no rebinning: no stage before it
     if args.scan and args.rebin:
         sys.exit("ERROR: --rebin cannot be combined with --scan (the scan chooses the rebinning; "
                  "use --rebin-factors)")
@@ -174,6 +189,32 @@ def main():
                  + "; set XMIN to at least the first filled bin")
     rebin = {c: 1 for c in cats}
     rebin.update(parse_rebin(args.rebin))
+    turnon, turnon_info = {c: None for c in cats}, {}
+    if args.turnon:
+        tj = read_json(args.turnon)
+        lo_t, hi_t = tj["fit_range"]
+        if lo_t > args.xmin + 1e-9:
+            sys.exit(f"ERROR: the turn-on fit range [{lo_t:g}, {hi_t:g}] GeV starts above the lower "
+                     f"edge of the background fit range ({args.xmin:g} GeV)")
+        extrapolated = args.xmax > hi_t + 1e-9
+        if extrapolated:
+            print(f"Note: the turn-on is extrapolated from its fit range [{lo_t:g}, {hi_t:g}] GeV up to "
+                  f"{args.xmax:g} GeV; it must be on its plateau at {hi_t:g} GeV (checked below)")
+        for c in cats:
+            r = tj["categories"].get(c)
+            if r is None or not r.get("ok"):
+                sys.exit(f"ERROR: no acceptable turn-on fit for {c} in {args.turnon}")
+            turnon[c] = T.background_turnon(r)
+            off_plateau = 1.0 - float(T.shape(hi_t, **turnon[c]))
+            turnon_info[c] = dict(function=tj["function"], fit_range=tj["fit_range"],
+                                  m0=r["m0"], scale=r["scale"], params=r["params"],
+                                  derived=r["derived"], cov_shape=r["cov_shape"],
+                                  nuisance_basis=r["nuisance_basis"], pvalue=r["pvalue"],
+                                  off_plateau_at_fit_range_max=off_plateau)
+            if extrapolated and off_plateau > T.PLATEAU_TOLERANCE:
+                turnon_info[c]["warning"] = (f"not on its plateau at {hi_t:g} GeV (1 - eff/plateau = "
+                                             f"{off_plateau:.2g}), extrapolated up to {args.xmax:g} GeV")
+                print(f"WARNING: turn-on of {c} {turnon_info[c]['warning']}")
 
     outdir = Path(args.outdir)
     (outdir / "plots").mkdir(parents=True, exist_ok=True)
@@ -185,7 +226,7 @@ def main():
         res = {}
         for c in which:
             res[c] = fit_category(ROOT, raw[c], c, xmin, args.xmax, factors[c], args.functions,
-                                  sel)
+                                  sel, turnon[c])
         return res
 
     scan_log = []
@@ -213,7 +254,8 @@ def main():
 
         def evaluate(x, c, fac):
             if (x, c, fac) not in cache:
-                cache[(x, c, fac)] = fit_category(ROOT, raw[c], c, x, args.xmax, fac, args.functions, sel)
+                cache[(x, c, fac)] = fit_category(ROOT, raw[c], c, x, args.xmax, fac, args.functions, sel,
+                                                  turnon[c])
             res = cache[(x, c, fac)]
             return res, bool(res[2])
 
@@ -240,7 +282,11 @@ def main():
                    function_definitions={f: B.describe(f) for f in args.functions},
                    pdf_normalisation="sum over the bin centres (1 GeV bins); integral, adaptive Gauss-Kronrod "
                                      "(rebinned categories, pdf integrated over the bins)",
-                   integrator_eps_rel=B.INTEGRATOR_EPS_REL, scan_log=scan_log, categories={})
+                   integrator_eps_rel=B.INTEGRATOR_EPS_REL, scan_log=scan_log,
+                   turnon=("every function x Phi(a + b (m - m0) / scale) = 0.5 * (1 + erf((m - mu) / sigma)), a and b "
+                           f"fixed to the efficiency fit, m0 and scale constants ({args.turnon})")
+                   if args.turnon else None,
+                   categories={})
     md = ["# Background fits\n", f"Fit range: [{xmin:g}, {args.xmax:g}] GeV  ",
           f"Acceptable fit: status 0, covQual 3, no parameter at limit, p > {pthr:g}. Per family, "
           f"F-tests (threshold {args.ftest_threshold:g}) from the lowest acceptable order give the "
@@ -248,7 +294,9 @@ def main():
           f"{args.max_alternates} alternates (first one per other family, then the lower orders), "
           "ranked by p-value"
           + (" (only the highest order of each family)" if args.alternates == "family-max" else "")
-          + ".\n", "## Scan / configuration log\n",
+          + ".\n" + ("Every function is multiplied by the category's trigger turn-on (parameters "
+                      "fixed to the efficiency fit).\n" if args.turnon else ""),
+          "## Scan / configuration log\n",
           "```", *scan_log, "```\n"]
     label = category_labels(cats)
     for c in cats:
@@ -266,18 +314,29 @@ def main():
                       f"#chi^{{2}}/ndf = {f['chi2']:.1f}/{f['ndf']}, p = {f['pvalue']:.3g}",
                       f"RooFit warnings/errors: {f['n_warnings']}/{f['n_errors']}",
                       f"{f['verdict']}"]
+            if turnon[c] is not None:
+                labels.insert(1, f"#times turn-on (#mu = {turnon_info[c]['derived']['mu']['value']:.1f}, #sigma = "
+                                 f"{turnon_info[c]['derived']['sigma']['value']:.1f} GeV, fixed)")
             fit_plot(ROOT, str(outdir / "plots" / f"bkg_{c}_{f['name']}"), args.formats, h,
                      f["expected"], f["curve"], labels, logy=True, data_label="data_obs",
-                     fit_label=f"{f['name']} fit")
+                     fit_label=f"{f['name']} fit" + (" #times turn-on" if turnon[c] else ""))
         default = next((f for f in fits if passing and f["name"] == passing[0]), None)
+        if turnon[c] is not None:  # the sculpting inside the selected fit range
+            turnon_info[c]["shape_at_xmin"] = float(T.shape(xmin, **turnon[c]))
         entry = dict(
             rebin=rebin[c], bin_edges=edges, binning=binning_label(edges),
             n_data=h.Integral(), passing=passing, default=default["name"] if default else None,
-            fits={f["name"]: public(f) for f in fits})
+            turnon=turnon_info.get(c), fits={f["name"]: public(f) for f in fits})
         payload["categories"][c] = entry
         md += [f"## {c}\n", f"Binning: {binning_label(edges)}"
                + (f" (**rebinned by {rebin[c]}**)" if rebin[c] != 1 else "") + "  ",
-               f"RooMultiPdf: {', '.join(passing) or 'NONE'} (default: {default['name'] if default else '-'})\n",
+               f"RooMultiPdf: {', '.join(passing) or 'NONE'} (default: {default['name'] if default else '-'})"
+               + ("" if turnon[c] is None else
+                  f"  \nTurn-on (fixed): mu = {turnon_info[c]['derived']['mu']['value']:.2f} GeV, "
+                  f"sigma = {turnon_info[c]['derived']['sigma']['value']:.2f} GeV; eff/plateau "
+                  f"{turnon_info[c]['shape_at_xmin']:.4f} at the lower edge ({xmin:g} GeV)"
+                  + (f"; **warning: {turnon_info[c]['warning']}**" if "warning" in turnon_info[c] else ""))
+               + "\n",
                "| function | status | covQual | chi2/ndf | p-value | F-test p vs next order | "
                "warn/err | verdict |", "|---|---|---|---|---|---|---|---|"]
         for f in fits:

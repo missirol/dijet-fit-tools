@@ -10,7 +10,7 @@ from pathlib import Path
 SQRTS = 13600.0  # GeV
 
 SIGNAL_PROCESS = "ZprimeQQ"  # internal name of the signal process (histograms, workspace, datacards)
-SIGNAL_LABEL = "signal"  # default description of the signal in plots (prepare_inputs.py --signal-label)
+SIGNAL_LABEL = "signal"  # description of the signal for input files without one (written before --signal-label)
 DATA_NAME = "data_obs"
 
 
