@@ -14,6 +14,16 @@ RANGES = dict(alpha=(0.1, 8.0), n=(0.5, 100.0))
 START = dict(alphaL=0.5, alphaR=2.0, n=10.0)  # starting values of the tail parameters
 N_CURVE = 600  # points of the drawn curve
 MAX_RETRIES = 2  # repetitions of a final minimisation that has not converged
+# Physical limits of the core parameters, relative to the nominal mass M. The working ranges are
+# derived from the histogram (start_values, as before these limits existed, so that a fit that
+# does not run into them is unchanged); a working range that the fit runs into is widened, up to
+# these limits and never beyond them (a fit that ends at a physical limit, or beyond it at a
+# bound of its initial working range, fails).
+SIGMA_REL_LIMITS = (0.02, 0.4)
+MEAN_REL_LIMITS = (0.6, 1.4)
+MAX_RANGE_RETRIES = 3  # widenings of the working ranges (each repeats the whole fit)
+RANGE_EDGE = 0.01  # a parameter within this fraction of its range from a bound is at that bound
+MAX_COV_RETRIES = 2  # tail parameters fixed, one at a time, when the covariance is not accurate
 
 
 def start_values(hist):
@@ -34,6 +44,33 @@ def start_values(hist):
         right += 1
     fwhm = max(mc[right] - mc[left], 2 * (hi[i] - lo[i]))
     return float(mc[i]), float(fwhm / 2.355)
+
+
+def working_ranges(peak, sig0):
+    """Initial ranges of mean and sigma from the start values: peak +- 3 sigma_start and
+    0.2-3 sigma_start. They are not clipped to the physical limits: clipping changes Minuit's
+    internal parametrisation, and with it the minimum found in templates with several local
+    minima (low masses), also in fits that do not come near the limits."""
+    return dict(mean=[peak - 3 * sig0, peak + 3 * sig0], sigma=[0.2 * sig0, 3.0 * sig0])
+
+
+def widen_ranges(values, ranges, limits, sig0):
+    """Widen (in place) the working range of every parameter whose value is within RANGE_EDGE of a
+    bound that is not its physical limit: sigma x 2 (upper) or / 2 (lower), mean by 3 sig0; never
+    beyond the limits. Returns the changes [(param, side, old, new)]."""
+    changes = []
+    for k, x in values.items():
+        lo, hi = ranges[k]
+        edge = RANGE_EDGE * (hi - lo)
+        if hi - x < edge and hi < limits[k][1]:
+            new = min(limits[k][1], 2.0 * hi if k == "sigma" else hi + 3 * sig0)
+            changes.append((k, "upper", hi, new))
+            ranges[k][1] = new
+        elif x - lo < edge and lo > limits[k][0]:
+            new = max(limits[k][0], 0.5 * lo if k == "sigma" else lo - 3 * sig0)
+            changes.append((k, "lower", lo, new))
+            ranges[k][0] = new
+    return changes
 
 
 def common_weight(hist):
@@ -99,9 +136,12 @@ def fit_signal(ROOT, hist, mass, tag, strategy=2, weights="sumw2"):
 
     peak, sig0 = start_values(hist)
     sig0 *= 0.75  # the FWHM-based width overestimates the core width (tails)
+    limits = dict(mean=(MEAN_REL_LIMITS[0] * mass, MEAN_REL_LIMITS[1] * mass),
+                  sigma=(SIGMA_REL_LIMITS[0] * mass, SIGMA_REL_LIMITS[1] * mass))
+    ranges = working_ranges(peak, sig0)
     p = dict(
-        mean=ROOT.RooRealVar(f"mean_{tag}", "mean", peak, peak - 3 * sig0, peak + 3 * sig0),
-        sigma=ROOT.RooRealVar(f"sigma_{tag}", "sigma", sig0, 0.2 * sig0, 3.0 * sig0),
+        mean=ROOT.RooRealVar(f"mean_{tag}", "mean", peak, *ranges["mean"]),
+        sigma=ROOT.RooRealVar(f"sigma_{tag}", "sigma", sig0, *ranges["sigma"]),
         alphaL=ROOT.RooRealVar(f"alphaL_{tag}", "alphaL", START["alphaL"], *RANGES["alpha"]),
         nL=ROOT.RooRealVar(f"nL_{tag}", "nL", START["n"], *RANGES["n"]),
         alphaR=ROOT.RooRealVar(f"alphaR_{tag}", "alphaR", START["alphaR"], *RANGES["alpha"]),
@@ -151,51 +191,89 @@ def fit_signal(ROOT, hist, mass, tag, strategy=2, weights="sumw2"):
     #     inside it: its alpha and n are fixed;
     #   - an alpha or n that runs to its limit is fixed there (for n -> infinity the power-law
     #     tail becomes exponential, exp(-alpha|t|), and n is not determined).
-    stages = []
+    # If the covariance is still not accurate (covQual != 3), the tail parameter with the
+    # largest relative uncertainty (> 100%: not determined by the template) is fixed at its
+    # value and the fit repeated, one parameter at a time (up to MAX_COV_RETRIES).
+    # If mean or sigma ends at a bound of its working range (derived from the histogram) that is
+    # not a physical limit, that range is widened (sigma x 2 or / 2, mean by 3 sigma_start) and
+    # the whole procedure is repeated from the start values (up to MAX_RANGE_RETRIES).
     tails = ("alphaL", "nL", "alphaR", "nR")
-    for t in tails:
-        p[t].setConstant(True)
-    res, text = fit()
-    stages.append(dict(stage=1, status=int(res.status()), counts=count_messages(text), retries=retries[-1]))
-    for t in ("alphaL", "alphaR"):
-        p[t].setConstant(False)
-    res, text = fit()
-    stages.append(dict(stage=2, status=int(res.status()), counts=count_messages(text), retries=retries[-1]))
-    for t in ("nL", "nR"):
-        p[t].setConstant(False)
-    res, text = fit()
-    stages.append(dict(stage=3, status=int(res.status()), counts=count_messages(text), retries=retries[-1]))
+    starts = dict(mean=peak, sigma=sig0, alphaL=START["alphaL"], alphaR=START["alphaR"],
+                  nL=START["n"], nR=START["n"], norm=ntot)
 
-    fixed = {}
-    for it in range(3):
-        new = {}
-        mu_, sg_ = p["mean"].getVal(), p["sigma"].getVal()
-        for side, sign, edge in (("L", -1, xmin), ("R", +1, xmax)):
-            a, nn = p["alpha" + side], p["n" + side]
-            onset = mu_ + sign * a.getVal() * sg_
-            if (sign < 0 and onset <= edge) or (sign > 0 and onset >= edge):
-                for v in (a, nn):
-                    if not v.isConstant():
-                        new[v.GetName().split("_")[0]] = ("tail outside the fit range", v)
-        for t in tails:
-            v = p[t]
-            if v.isConstant() or t in new:
-                continue
-            span = v.getMax() - v.getMin()
-            if v.getMax() - v.getVal() < 0.01 * span:
-                v.setVal(v.getMax())
-                new[t] = ("at upper limit", v)
-            elif v.getVal() - v.getMin() < 0.01 * span:
-                v.setVal(v.getMin())
-                new[t] = ("at lower limit", v)
-        if not new:
-            break
-        for t, (why, v) in new.items():
-            v.setConstant(True)
-            fixed[t] = dict(value=v.getVal(), reason=why)
+    def run_stages():
+        for k, v in p.items():
+            v.setVal(starts[k])
+            v.setConstant(k in tails)
+        stages = []
         res, text = fit()
-        stages.append(dict(stage=4 + it, status=int(res.status()), counts=count_messages(text),
-                           fixed=sorted(new), retries=retries[-1]))
+        stages.append(dict(stage=1, status=int(res.status()), counts=count_messages(text), retries=retries[-1]))
+        for t in ("alphaL", "alphaR"):
+            p[t].setConstant(False)
+        res, text = fit()
+        stages.append(dict(stage=2, status=int(res.status()), counts=count_messages(text), retries=retries[-1]))
+        for t in ("nL", "nR"):
+            p[t].setConstant(False)
+        res, text = fit()
+        stages.append(dict(stage=3, status=int(res.status()), counts=count_messages(text), retries=retries[-1]))
+
+        fixed = {}
+
+        def refit(new):
+            for t, (why, v) in new.items():
+                v.setConstant(True)
+                fixed[t] = dict(value=v.getVal(), reason=why)
+            r, text = fit()
+            stages.append(dict(stage=len(stages) + 1, status=int(r.status()), counts=count_messages(text),
+                               fixed=sorted(new), retries=retries[-1]))
+            return r
+
+        for it in range(3):
+            new = {}
+            mu_, sg_ = p["mean"].getVal(), p["sigma"].getVal()
+            for side, sign, edge in (("L", -1, xmin), ("R", +1, xmax)):
+                a, nn = p["alpha" + side], p["n" + side]
+                onset = mu_ + sign * a.getVal() * sg_
+                if (sign < 0 and onset <= edge) or (sign > 0 and onset >= edge):
+                    for v in (a, nn):
+                        if not v.isConstant():
+                            new[v.GetName().split("_")[0]] = ("tail outside the fit range", v)
+            for t in tails:
+                v = p[t]
+                if v.isConstant() or t in new:
+                    continue
+                span = v.getMax() - v.getMin()
+                if v.getMax() - v.getVal() < 0.01 * span:
+                    v.setVal(v.getMax())
+                    new[t] = ("at upper limit", v)
+                elif v.getVal() - v.getMin() < 0.01 * span:
+                    v.setVal(v.getMin())
+                    new[t] = ("at lower limit", v)
+            if not new:
+                break
+            res = refit(new)
+
+        for it in range(MAX_COV_RETRIES):
+            if res.covQual() == 3:
+                break
+            rel = {t: p[t].getError() / abs(p[t].getVal()) for t in tails
+                   if not p[t].isConstant() and p[t].getVal() != 0}
+            undetermined = {t: r for t, r in rel.items() if r > 1.0}
+            if not undetermined:
+                break
+            t = max(undetermined, key=undetermined.get)
+            res = refit({t: ("not determined (covariance not accurate)", p[t])})
+        return res, stages, fixed
+
+    widened = []
+    for attempt in range(MAX_RANGE_RETRIES + 1):
+        res, stages, fixed = run_stages()
+        changes = widen_ranges({k: p[k].getVal() for k in ranges}, ranges, limits, sig0)
+        if not changes or attempt == MAX_RANGE_RETRIES:
+            break
+        for k, side, old, new in changes:
+            widened.append(dict(param=k, side=side, old=old, new=new))
+            p[k].setRange(*ranges[k])
     all_text = "\n".join(texts)
     nwarn, nerr = count_messages(all_text)
 
@@ -249,6 +327,8 @@ def fit_signal(ROOT, hist, mass, tag, strategy=2, weights="sumw2"):
         weights_mode=weights,
         mc_counts_in_range=float(n.sum()), event_weight=wscale, bin_integration=integrate,
         start=dict(mean=peak, sigma=sig0), fixed=fixed, stages=stages,
+        ranges={k: list(v) for k, v in ranges.items()}, limits={k: list(v) for k, v in limits.items()},
+        ranges_widened=widened,
         expected=nu.tolist(), curve=(xs.tolist(), curve),
         _keep=(x, p, pdf, model, data, res),
     )

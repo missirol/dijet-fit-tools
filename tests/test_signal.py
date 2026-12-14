@@ -1,4 +1,6 @@
 """Unit tests for dijetfit.signal (Crystal Ball fits) and the plotting helper."""
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -205,16 +207,128 @@ def test_tail_running_to_its_limit_is_fixed_there(ROOT, fit_range, monkeypatch):
     assert not set(r["fixed"]) & set(r["params_at_limit"]) and S.fit_ok(r)
 
 
-def test_core_parameter_at_its_limit_fails_the_fit(ROOT, fit_range, monkeypatch):
-    """A floating parameter that ends at its limit fails the fit even with status 0 and
-    covQual 3: a width estimate 4 times too small puts the true sigma above the sigma range."""
+def test_working_ranges_and_their_widening():
+    """The working ranges of mean and sigma come from the start values (not clipped to the
+    physical limits); a value at a bound that is not a limit widens that bound (sigma x 2 or / 2,
+    mean by 3 sigma_start), never beyond the limit; a value at a limit, at a bound beyond it, or
+    inside the range changes nothing."""
+    limits = dict(mean=(240.0, 560.0), sigma=(8.0, 160.0))
+    assert S.working_ranges(400.0, 20.0) == dict(mean=[340.0, 460.0], sigma=[4.0, 60.0])
+    r = dict(mean=[340.0, 460.0], sigma=[8.0, 60.0])
+    assert S.widen_ranges(dict(mean=400.0, sigma=30.0), r, limits, 20.0) == []
+    ch = S.widen_ranges(dict(mean=460.0, sigma=60.0), r, limits, 20.0)
+    assert ch == [("mean", "upper", 460.0, 520.0), ("sigma", "upper", 60.0, 120.0)]
+    assert r == dict(mean=[340.0, 520.0], sigma=[8.0, 120.0])
+    ch = S.widen_ranges(dict(mean=340.0, sigma=120.0), r, limits, 20.0)
+    assert ch == [("mean", "lower", 340.0, 280.0), ("sigma", "upper", 120.0, 160.0)]  # capped
+    assert S.widen_ranges(dict(mean=300.0, sigma=160.0), r, limits, 20.0) == []  # at the limit
+    assert S.widen_ranges(dict(mean=300.0, sigma=8.0), r, limits, 20.0) == []  # at the limit
+    r = dict(mean=[340.0, 460.0], sigma=[20.0, 60.0])
+    assert S.widen_ranges(dict(mean=400.0, sigma=20.1), r, limits, 20.0) == [("sigma", "lower", 20.0, 10.0)]
+    r = dict(mean=[340.0, 460.0], sigma=[4.0, 200.0])  # initial range beyond the limits
+    assert S.widen_ranges(dict(mean=400.0, sigma=200.0), r, limits, 20.0) == []
+    assert S.widen_ranges(dict(mean=400.0, sigma=4.0), r, limits, 20.0) == []
+
+
+def test_sigma_range_from_a_bad_width_estimate_is_widened(ROOT, fit_range, integrate_bins, monkeypatch):
+    """A width estimate 4 times too small (a noisy template) puts the true sigma above the
+    working range: sigma runs into its upper bound, the range is widened and the fit repeated;
+    the result is that of a fit with a good estimate, and the fit passes."""
     h = asimov_template(ROOT, fit_range, "asimov_siglim")
     m = truth_for(fit_range)["mean"]
+    ref = S.fit_signal(ROOT, h, m, "t_sigref")
+    assert ref["ranges_widened"] == [] and S.fit_ok(ref)
     orig = S.start_values
     monkeypatch.setattr(S, "start_values", lambda hist: (orig(hist)[0], orig(hist)[1] / 4))
     r = S.fit_signal(ROOT, h, m, "t_siglim")
+    assert [(w["param"], w["side"]) for w in r["ranges_widened"]][0] == ("sigma", "upper")
+    assert r["ranges"]["sigma"][1] > TRUTH["sigma"] and S.fit_ok(r)
+    for k in S.CB_PARAMS:
+        assert r["params"][k]["value"] == pytest.approx(ref["params"][k]["value"], rel=1e-3), k
+
+
+def test_mean_range_from_a_bad_peak_estimate_is_widened(ROOT, fit_range, integrate_bins, monkeypatch):
+    """The same for the mean: a peak estimate 4 sigma_start below the true mean."""
+    h = asimov_template(ROOT, fit_range, "asimov_meanlim")
+    m = truth_for(fit_range)["mean"]
+    orig = S.start_values
+
+    def low_peak(hist):
+        pk, s = orig(hist)
+        return pk - 4 * 0.75 * s, s  # fit_signal uses 0.75 x the FWHM-based width
+
+    monkeypatch.setattr(S, "start_values", low_peak)
+    r = S.fit_signal(ROOT, h, m, "t_meanlim")
+    assert ("mean", "upper") in [(w["param"], w["side"]) for w in r["ranges_widened"]]
+    assert S.fit_ok(r) and r["params"]["mean"]["value"] == pytest.approx(m, abs=0.5)
+
+
+def test_core_parameter_at_its_physical_limit_fails_the_fit(ROOT, fit_range, monkeypatch):
+    """A floating parameter that ends at its physical limit fails the fit even with status 0 and
+    covQual 3: a width estimate 4 times too small, and a sigma limit (lowered for the test)
+    between the initial working range and the true sigma; the range is widened up to the limit
+    and no further."""
+    h = asimov_template(ROOT, fit_range, "asimov_physlim")
+    m = truth_for(fit_range)["mean"]
+    orig = S.start_values
+    monkeypatch.setattr(S, "start_values", lambda hist: (orig(hist)[0], orig(hist)[1] / 4))
+    hi0 = S.working_ranges(0.0, 0.75 * S.start_values(h)[1])["sigma"][1]  # fit_signal: 0.75 x
+    limit = 0.5 * (hi0 + TRUTH["sigma"])
+    assert hi0 < limit < TRUTH["sigma"]
+    monkeypatch.setattr(S, "SIGMA_REL_LIMITS", (0.02, limit / m))
+    r = S.fit_signal(ROOT, h, m, "t_physlim")
+    assert r["ranges_widened"][-1]["new"] == pytest.approx(limit)
+    assert r["ranges"]["sigma"][1] == pytest.approx(limit) == r["limits"]["sigma"][1]
     assert "sigma" in r["params_at_limit"]
     assert not S.fit_ok(r)
+
+
+class _CovNotAccurate:
+    """A fit result that reports covariance quality 2 (not positive definite, forced)."""
+
+    def __init__(self, r):
+        self._r = r
+
+    def covQual(self):
+        return 2
+
+    def __getattr__(self, name):
+        return getattr(self._r, name)
+
+
+def test_undetermined_tail_is_fixed_when_the_covariance_is_not_accurate(ROOT, fit_range, monkeypatch):
+    """covQual != 3 with a tail parameter not determined by the template (relative uncertainty
+    > 100%; mimicked here for nR): that parameter is fixed at its value and the fit repeated; the
+    repeated fit counts (it passes with covQual 3)."""
+    h = asimov_template(ROOT, fit_range, "asimov_cov")
+    m = truth_for(fit_range)["mean"]
+    real = ROOT.RooExtendPdf.fitTo
+
+    def fake(self, *args, **kw):
+        r = real(self, *args, **kw)
+        nR = self.getVariables().find("nR_t_cov")
+        if nR.isConstant():
+            return r
+        nR.setError(3 * abs(nR.getVal()))
+        return _CovNotAccurate(r)
+
+    monkeypatch.setattr(ROOT.RooExtendPdf, "fitTo", fake)
+    r = S.fit_signal(ROOT, h, m, "t_cov")
+    assert r["fixed"]["nR"]["reason"] == "not determined (covariance not accurate)"
+    assert r["stages"][-1]["fixed"] == ["nR"]
+    assert r["cov_qual"] == 3 and S.fit_ok(r)
+
+
+def test_covariance_not_accurate_without_an_undetermined_tail_fails(ROOT, fit_range, monkeypatch):
+    """If no tail parameter has a relative uncertainty above 100%, nothing is fixed and the fit
+    fails with covQual != 3."""
+    h = asimov_template(ROOT, fit_range, "asimov_cov2")
+    m = truth_for(fit_range)["mean"]
+    real = ROOT.RooExtendPdf.fitTo
+    monkeypatch.setattr(ROOT.RooExtendPdf, "fitTo", lambda self, *a, **kw: _CovNotAccurate(real(self, *a, **kw)))
+    r = S.fit_signal(ROOT, h, m, "t_cov2")
+    assert not any(f["reason"].startswith("not determined") for f in r["fixed"].values())
+    assert r["cov_qual"] == 2 and not S.fit_ok(r)
 
 
 def test_fit_ok_criteria():
@@ -268,3 +382,17 @@ def test_fit_plot_has_a_pull_sub_pad(ROOT, tmp_path):
     want = [(h.GetBinContent(i) - expected[i - 1]) / h.GetBinError(i) for i in range(1, 4)] + [0.0]
     assert [pull.GetBinContent(i) for i in range(1, 5)] == pytest.approx(want)
     f.Close()
+
+
+def test_procedure_notes_list_widened_ranges_and_covariance_fixes():
+    """fit_signal.py reports the widened ranges and the tails fixed for the covariance (log, plot,
+    summary); the standard tail fixes are not listed."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import fit_signal as FS
+    fit = dict(ranges_widened=[dict(param="sigma", side="upper", old=37.26, new=74.52)],
+               fixed={"nL": dict(value=100.0, reason="at upper limit"),
+                      "nR": dict(value=14.1, reason="not determined (covariance not accurate)")})
+    assert FS.procedure_notes(fit) == ["sigma range widened (upper bound 37.26 -> 74.52)",
+                                       "nR fixed at 14.1 (covariance not accurate)"]
+    assert FS.procedure_notes(dict(ranges_widened=[], fixed={})) == []

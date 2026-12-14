@@ -48,6 +48,16 @@ def signal_masses(tdir):
     return sorted(out)
 
 
+def procedure_notes(fit):
+    """Steps of the fitting procedure beyond the standard ones: working ranges widened (a bad
+    start estimate), tail parameters fixed because the covariance was not accurate."""
+    notes = [f"{w['param']} range widened ({w['side']} bound {w['old']:.4g} -> {w['new']:.4g})"
+             for w in fit["ranges_widened"]]
+    notes += [f"{k} fixed at {v['value']:.3g} (covariance not accurate)"
+              for k, v in fit["fixed"].items() if v["reason"].startswith("not determined")]
+    return notes
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -105,6 +115,7 @@ def main():
         md += [f"## {c}\n", f"rebin {rebin}; dropped masses: {dropped or 'none'}\n",
                "| M | status | covQual | chi2/ndf | p | warn/err | at limit | mean | sigma | "
                "alphaL | nL | alphaR | nR | yield |", "|" + "---|" * 14]
+        md_notes = []
         for m in used:
             raw = tdir.Get(f"{SIGNAL_PROCESS}_{m}")
             h = window_hist(ROOT, raw, xmin, xmax, rebin, name=f"{c}_M{m}")
@@ -117,6 +128,8 @@ def main():
                       f"#chi^{{2}}/ndf = {fit['chi2']:.1f}/{fit['ndf']}, p = {fit['pvalue']:.2g}",
                       f"RooFit warnings/errors: {fit['n_warnings']}/{fit['n_errors']}"]
             labels += [f"{k} = {P[k]['value']:.4g} #pm {P[k]['error']:.2g}" for k in S.ALL_PARAMS]
+            notes = procedure_notes(fit)
+            labels += notes
             fit_plot(ROOT, str(outdir / "plots" / f"sig_{c}_M{m}"), args.formats, h,
                      fit["expected"], fit["curve"], labels, data_label=f"{sig_label}, M = {m} GeV (#sigma = 1 nb)",
                      fit_label="Crystal Ball fit")
@@ -127,11 +140,15 @@ def main():
                       f"{fit['pvalue']:.3g} | {fit['n_warnings']}/{fit['n_errors']} | "
                       f"{','.join(fit['params_at_limit']) or '-'} | "
                       + " | ".join(f"{P[k]['value']:.4g}" for k in S.ALL_PARAMS) + " |")
+            if notes:
+                md_notes.append(f"- M{m}: " + "; ".join(notes))
             flag = "" if ok else "   <-- FAILED"
             print(f"{c} M{m}: status {fit['status']} covQual {fit['cov_qual']} "
                   f"chi2/ndf {fit['chi2']:.1f}/{fit['ndf']} warn/err {fit['n_warnings']}/"
-                  f"{fit['n_errors']} at-limit {fit['params_at_limit'] or '-'}{flag}", flush=True)
+                  f"{fit['n_errors']} at-limit {fit['params_at_limit'] or '-'}"
+                  f"{' (' + '; '.join(notes) + ')' if notes else ''}{flag}", flush=True)
         md.append("")
+        md += md_notes + ([""] if md_notes else [])
     write_json(outdir / "signal_fits.json", payload)
     (outdir / "signal_summary.md").write_text("\n".join(md) + "\n")
     print(f"\n{nbad} failed fit(s) (status != 0, covQual != 3 or a parameter at its limit)")

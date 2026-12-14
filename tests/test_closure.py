@@ -239,6 +239,15 @@ def test_signal_closure(ROOT, run):
         for m in cs["masses"]:
             fit = cs["fits"][str(m)]
             assert fit["status"] == 0 and fit["cov_qual"] == 3 and fit["n_errors"] == 0
+            # the physical limits of mean and sigma contain the truth; the final working ranges
+            # contain the fitted values; a widened range stays inside the limits
+            for k in ("mean", "sigma"):
+                lo, hi = fit["limits"][k]
+                assert lo < syn.signal_params(m)[k] < hi, (cat, m, k)
+                assert fit["ranges"][k][0] < fit["params"][k]["value"] < fit["ranges"][k][1], (cat, m, k)
+            for wd in fit["ranges_widened"]:
+                lo, hi = fit["limits"][wd["param"]]
+                assert lo <= wd["new"] <= hi, (cat, m, wd)
             h = window_hist(ROOT, f.Get(f"{cat_name(cat)}/ZprimeQQ_{m}"), xmin, xmax,
                             run["bkg"]["categories"][cat_name(cat)]["rebin"], name=f"sc_{cat}_{m}")
             n = np.array([h.GetBinContent(i) for i in range(1, h.GetNbinsX() + 1)]) / scale

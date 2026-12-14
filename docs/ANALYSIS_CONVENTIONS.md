@@ -91,9 +91,19 @@ the analysis sculpts the m_jj spectrum (so far: L1S CaloJets, filter on standard
 - Signal fits: weighted templates with SumW2 errors by default; the MC-counts approach
   (`--weights counts`) stays available as an option.
 - A signal fit fails if status ≠ 0, covariance quality ≠ 3, or a floating parameter ends at its
-  limit (tail parameters that the procedure deliberately fixes at a limit do not count). Signal
+  limit (tail parameters that the procedure deliberately fixes do not count). Signal
   p-values are a quality figure, not a cut. A minimisation that ends with status ≠ 0 is repeated
   from where it stopped, up to 2 times; the last repetition counts.
+- Ranges of the core parameters: the working ranges of the mean and σ come from estimates on
+  the template (peak ± 3 σ_start, 0.2–3 σ_start). If the mean or σ ends at a bound of its working
+  range, that bound is widened (σ × 2 or ÷ 2, the mean by 3 σ_start) and the fit repeated from
+  the start, up to 3 times, but never beyond the physical limits 0.6–1.4 M (mean) and
+  0.02–0.4 M (σ); a fit that ends at a physical limit fails. The initial working ranges are not
+  clipped to the physical limits, so that a fit that does not reach a bound is unchanged.
+- If the covariance quality is not 3, the tail parameter with the largest relative uncertainty
+  above 100% (not determined by the template) is fixed at its value and the fit repeated, one
+  parameter at a time, up to 2 times; the fit then counts with the parameter fixed (it is not
+  used in the interpolation at that mass). Without such a parameter, the fit fails.
 - Signal parameters vs mass: splines by default, polynomials via the command line. Each parameter
   is interpolated only through the mass points where it was floating in the fit (with fewer than
   two such points: through all points), and held constant beyond the outermost points used.
